@@ -51,6 +51,11 @@ the base the Linux port was cut from.
 
 ## 3. Branch-by-branch audit
 
+> **⚠️ SUPERSEDED CLASSIFICATIONS NOTICE:** the per-branch verdicts in §§3–5 predate the
+> §7 revalidation. Where a feature was revalidated against the source tree at `6609cfd` and found
+> already present, the corrected classification is recorded in §7. Treat §§3–5 as the *original
+> audit*, and §7 as the *authoritative post-correction state*.
+
 ### 3.1 The unmerged development line — speculative decoding / draft heads, local-model loading, fit heuristic
 
 Several branches share one continuous, never-merged commit line that forks at `4aa321c`
@@ -275,7 +280,16 @@ a rewrite in Rust):
 
 ---
 
-## 6. Final state for the Linux-port planning
+## 6. Final state for the Linux-port planning (pre-correction — SUPERSEDED)
+
+> **⚠️ CORRECTION (2026-11-30):** §6 and the branch matrix above were written on the basis of
+> *commit-ancestry* heuristics (`git rev-list main..<branch>` + `git cherry` patch-id matching).
+> The user independently re-checked the source tree at `6609cfd` and found that several features
+> classified there as "unmerged and absent from main" **actually already exist in the baseline**.
+> See §7 for the correction and the revalidated classification.
+>
+> The text in this section is retained for audit-trail purposes and is struck through where it is
+> now known to be inaccurate.
 
 - **Baseline for the Linux port:** `main` @ `6609cfd` (v0.15.0) **plus** the unmerged work above.
 - **Nothing newer exists** via tags/releases.
@@ -289,4 +303,82 @@ a rewrite in Rust):
 
 ---
 
+## 7. Correction & revalidation (2026-11-30) — user finding
+
+### 7.1 What was wrong
+
+The branch audit classified features as "unmerged / absent from main" primarily from:
+
+- `git rev-list main..<branch>` (commit-level, SHA-based), and
+- `git cherry main <branch>` (patch-id-based commit equivalence).
+
+That methodology answers *"which commits are not yet in main?"*, **not** *"which features are missing
+from the source tree at main?"*. The two diverge whenever:
+
+- a feature was introduced into `main` via a **squash-merge** (new SHA, same patch), or
+- a feature was introduced into `main` via **different commits** than the ones sitting on an unmerged
+  branch, or
+- the unmerged branch commits are **later refinements** on top of content that `main` already had.
+
+### 7.2 Revalidation against the source tree at `6609cfd`
+
+Verification method: `git cat-file -e HEAD:<path>` / `git show HEAD:<path> …` against the working
+tree (= `main` @ `6609cfd` + the two docs commits). Findings:
+
+| # | Feature | Where it is implemented at `6609cfd` | Present? | Corrected classification |
+|---|---|---|---|---|
+| 1 | Speculative decoding / draft heads | `DraftHeadDetection.cs`, `LlamaApp.Common/DraftHeads.cs`, `Settings.ModelSpeculativeTypes`, `Llama.LlamaManager.Shared.ModelSpeculativeTypes`, `App.xaml.cs` wiring, `spec-draft-model` serve arg | ✅ | **2 — already implemented in the baseline** (earlier squash-merged work); branch commits are later/derivative |
+| 2 | Native-OS-architecture user agent | `LlamaApp.Common/HttpUserAgent.cs` (`NativeOsArchitecture`) | ✅ | **2 — already implemented in the baseline** |
+| 3 | Local model folders / enrolled folders | `Settings.ModelFolders`, `LlamaApp.LlamaCpp/EnrolledFolderScanner.cs`, `LlamaApp.LlamaCpp/EnrolledFolderWatcher.cs`, `DraftHeads` | ✅ | **2 — already implemented in the baseline** |
+| 4 | Hardware fit heuristic (3-level `Fit` / `Might` / `NoWay`) | `LlamaApp.LlamaCpp/HardwareFitHeuristic.cs`, `Views/HardwareFitPresentation.cs`, `Views/ContextLengthOption.cs`, `QuantSelection.cs`, `LlamaApp.LlamaCpp/FitParamsQuery.cs` | ✅ | **2 — already implemented in the baseline** (three-level bands included) |
+| 5 | Secrets at rest / serve-arg policy / listen-address / install-integrity / webview-origin / model-id-safety / load-failure / download-cancel / context-ladder / CI-INI hardening | respective files present (`SecretProtector.cs`, `ServeArgumentPolicy.cs`, `ListenAddresses.cs`, `InstallScriptIntegrity.cs`, `WebOriginPolicy.cs`, `LoadFailurePresentation.cs`, `LlamaManager.DownloadModelAsync`+`CancelServerDownloadAsync`, `ContextLengthOption.cs`, `QuantSelection.cs`, `ModelsPresetSpecTests`) | ✅ | **2 — already implemented in the baseline** |
+| 6 | Open With deep-link handoff | `LlamaApp.Common/InstanceHandoff.cs` (`Local\Llama.OpenWith`) present; `LlamaApp.Common/OpenWithHandoff.cs` **absent** | ❌ | **1 — completely absent in the baseline** (genuine unmerged work) |
+| 7 | Microsoft Aion catalog supplement | `LlamaApp.HuggingFace/CatalogForcedModels.cs` **absent** | ❌ | **1 — completely absent in the baseline** (genuine unmerged work) |
+| 8 | Per-model context / quant options subrow | `Views/ContextLengthOption.cs`, `QuantSelection.cs` present; `Views/ModelOptions.cs` **absent** | ⚠️ | **3 — partially implemented; branch improvements remain** |
+
+### 7.3 User-cited features — corrected verdicts (all four)
+
+1. **DraftHeadDetection.cs + speculative decoding → `6609cfd`**: **PRESENT** ✅ → corrected classification **2** (already in baseline). The branch is *not* the source of the feature.
+2. **`Settings.ModelSpeculativeTypes` → `6609cfd`**: **PRESENT** ✅ → classification **2**.
+3. **`Settings.ModelFolders` → `6609cfd`**: **PRESENT** ✅ → classification **2**.
+4. **`HardwareFitHeuristic.cs` → `6609cfd`**: **PRESENT** (with 3-level `Fit` / `Might` / `NoWay`) ✅ → classification **2**.
+
+### 7.4 Corrected genuine improvements that should feed the Linux port
+
+These are the items where the audited branch content is **not already in the baseline** and therefore
+represents genuine, non-duplicative Linux-port work:
+
+1. **Open With deep-link handoff** (`feat/open-with-llama-windows`) — absent at baseline; add.
+2. **Microsoft Aion catalog supplement** (`models/microsoft-aion`) — absent at baseline; add.
+3. **Per-model context/quant options-subrow delta** (`feat/model-cfg-tuning`) — context/quant machinery
+   present; the branch's options-subrow UI is the remaining delta; add.
+
+### 7.5 Do-not-reimplement list (for the Linux port)
+
+To avoid duplicating or wasting effort reimplementing already-present functionality, the Linux port
+should source these from the `6609cfd` baseline rather than from the unmerged branches:
+
+- Speculative decoding / draft heads (incl. native-arch user agent).
+- Local model folders / enrolled folders.
+- Three-level hardware fit heuristic + presentation + context ladder + quant selection.
+- Secrets at rest, serve-arg policy, listen-address validation, install integrity, webview-origin
+  policy, model-id safety, download cancel, load-failure surfacing, CI/INI hardening.
+
+---
+
+## 8. Revised implementation posture (post-branch-audit correction)
+
+- No implementation has started. Branch `feat/arch-linux` intact at `14f4e1f` + docs.
+- The Rust + GTK4 + WebKitGTK stack recommendation **stands**, now narrowed: the Linux port should
+  treat the `6609cfd` baseline as the source of truth for already-present features, and port only the
+  genuine deltas listed in §7.4.
+- Expected deltas from the earlier recommendation: custom hotkey recorder (macOS `ShortcutRecorder`)
+  should be part of the Linux port (a feature the Windows port lacks and the macOS port has).
+- The chat-hosting difference (macOS: browser/web-app; Windows: embedded WebView2) resolves in favor
+  of embedded WebKitGTK for Linux fidelity.
+
+---
+
 **Awaiting your approval before any implementation begins.**
+Nothing has been coded since this investigation started; the only repo changes are the committed
+investigation artifacts on `feat/arch-linux`.
