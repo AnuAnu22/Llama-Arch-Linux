@@ -4,6 +4,7 @@
 - **Working branch:** `feat/arch-linux` (created from `main` @ `6609cfd`)
 - **Mirrors:** `ggml-org/Llama-Windows` @ `6609cfd` (this checkout is a clone of `AnuAnu22/Llama-Arch-Linux`)
 - **Official siblings inspected:** `ggml-org/Llama-Windows`, `ggml-org/Llama-macOS`, `ggml-org/llama-install.sh`, `ggml-org/llama.cpp`, `ggml-org/llama-pages`, `ggml-org/llama-brand`
+- **Branch / release audit:** [`docs/linux-port-branch-audit.md`](linux-port-branch-audit.md) — full fork-branch audit (all branches, merge status, upstream comparison) + tag/release state.
 
 ---
 
