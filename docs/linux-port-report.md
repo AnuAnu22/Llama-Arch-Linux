@@ -175,14 +175,76 @@ These are *expected and planned*; the goal is functional + experiential parity, 
 
 ---
 
-## 8. Recommended implementation order (post-approval)
+## 8. Llama-macOS as the primary Linux-port reference — comparative analysis
 
-1. Rust workspace: backend crate (server manager, hub client, fit, presets, downloads) + shell crate (GTK4 app, tray, hotkey, notifications, overlay, settings, deep links).
-2. Spike: GTK4 + WebKitGTK window hosting the llama WebUI; get `llama serve` running; HF download; load; chat round-trip.
-3. Port logic modules 1:1 from C# (tests first).
-4. Shell completion (tray flyout, settings, overlay, dialogs, toasts, hotkey, autostart, updates, logs).
-5. Packaging + CI + docs.
+**Scope of this pass:** full inspection of `ggml-org/Llama-macOS` (Swift/SwiftUI +
+AppKit; tree at `main`, ~1,295 commits) and side-by-side evaluation against the
+Windows implementation inspected in §§1–8.
+
+### 8.1 Architectural comparison
+
+| Concern | Llama-macOS | Llama-Windows |
+|---|---|---|
+| Shell | SwiftUI scene + `@NSApplicationDelegateAdaptor`; `NSApp.setActivationPolicy(.accessory)` (menu-bar app) | WinUI 3 `Application`/`Window` (flyout window pattern) |
+| Menu / tray surface | `NSStatusItem` + `NSMenu` with **custom view items** (`MenuController`, `HeaderView`, `FooterView`, `ModelItemView`, `CatalogItemView`, …); progressive disclosure ("Show N more"); model pages replace the list | `H.NotifyIcon` `Shell_NotifyIcon(NIM_ADD)`; borderless **flyout window** anchored to tray; context menu (`PopupMenu`) |
+| Menu content model | Section-based rebuild with live observers (`LBServerStateDidChange`, `LBModelStatusDidChange`, `LBModelDownloadsDidChange`, …) | Event-driven window rebuilds / view refresh |
+| Settings | `SettingsWindow.swift` (58 KB) + `UserSettings` (22 KB), `ShortcutRecorder` (customizable hotkey), `ServerCommandHighlighter`, aliases settings tab | `SettingsWindow.xaml` (1047 lines) + code-behind (44 KB), no custom hotkey recorder (hotkey is hard-coded) |
+| Global input | `GlobalInputController` + `GlobalHotkey` + `CapturePanel`/`CaptureView` (system-wide quick-capture dispatching into the WebUI) | `GlobalHotkey` (Win32 `RegisterHotKey`, hard-coded Alt+Space) + overlay summon |
+| Chat surface | **Not embedded**: WebUI opened via `SafariWebApp` (Safari 17 "Add to Dock" web app) or default browser fallback; deep-link delivery into the web app | WebView2 **embedded** in borderless overlay window |
+| Updates | Sparkle (`SPUStandardUpdaterController`) | GitHub Releases check + toast/banner |
+| Error reporting | Sentry (with app-hang filtering) | Log file + toasts |
+| Boot/login | `LaunchAtLogin` + first-launch default | Registry Run key |
+| Deep links | Apple Events (`AEGetURL`) + queued pending URLs | AppInstance protocol activation + handoff file/named event |
+| Server orchestration | `LlamaServer` (42.5 KB) + API + `MemProfile` + `NetworkExposureGuard` + `TailscaleInterface` + `UserModelOverrides` + `ModelAliases` | `LlamaManager` (5,090 lines) + `ServerLaunch` + `ServerAuth` + presets/overrides |
+
+**Verdict on architecture (Q1):** macOS is more modularly decomposed (Engine / HF / Models / Server / Downloads / Menu / Settings / GlobalInput / Deeplinks / System / Common / Catalog / Snippets — twelve focused areas) and more idiomatically native for its platform (SwiftUI+AppKit adapter, status-item menu, web-app chat). Windows is flatter but follows a more conventional MVVM-ish shell-and-viewmodel split and carries more recent feature depth. **macOS wins on structural cleanliness; Windows wins on feature currency.**
+
+### 8.2 Feature-by-feature comparison
+
+| Area | macOS | Windows | Linux-port implication |
+|---|---|---|---|
+| Tray/menu UX | Custom NSMenu with rich rows, model pages, Discover, progressive disclosure, status icon w/ badge+dim | Borderless flyout window + context menu, rows by visibility state | Linux: SNI menu (macOS-like) vs SNI+window flyout (Windows-like) — either is implementable via GTK4/SNI; recommend macOS interaction model. |
+| Quick capture / hotkey | Global hotkey + capture panel → dispatches prompt into WebUI | Hard-coded Alt+Space → overlay window hosting WebView2 | Linux: global hotkey (X11/Wayland) + overlay (GTK4+WebKitGTK) or capture panel. |
+| Chat hosting | Safari web app / browser (WebUI) | Embedded WebView2 | Linux: **embedded WebKitGTK WebView** is the faithful analog of WebView2; Safari-web-app pattern has no Linux analog (browser open would). |
+| Downloads | PartialWriter + transfers + ActiveDownload + HFDownloadPlan + errors; catalog-driven Discover | Download pause/resume/cancel; failure classification; progress | Parity both; Linux port uses native HTTP downloads. |
+| HF integration | HFCache/HFAuth/RepoParser/SidecarPicker/GGUF metadata+quant; catalog; aliases | HubClient/Catalog/Repository/HF JSON contexts | Parity; Linux: reqwest-based. |
+| Hardware / recommendations | `Model+Compatibility`, `ContextTier`, `SimulatedModels`, `MemProfile`, `Catalog.fetchFeatured(systemMemoryMb:)`; engine-version-gated suggestions | `Devices`, `HardwareFitHeuristic`, `MemoryFit`, `ContextMemoryEstimate`, `FitParamsQuery`, `ModelMemoryEstimator`, `GgufMetadata` | Parity; both deep. Linux: same logic ported (Rust). |
+| Server lifecycle / network | `LlamaServer`, `NetworkExposureGuard` (Tailscale/LAN), `MemProfile`, overrides, aliases, reload | `LlamaManager`, presets, overrides, restart, status derivation | Parity; Linux: native process mgmt. |
+| Overrides / aliases / presets | `UserModelOverrides`, `ModelAliases`, presets | `UserModelOverrides`, presets, ctx lengths | Parity. |
+| Settings / UX | ShortcutRecorder (customizable hotkey!), command highlighter, aliases tab, network/experimental settings | Full settings window (server/advanced), ctx lengths, idle unload, etc. | Linux: custom hotkey recorder would be a **new capability** vs Windows' hard-coded hotkey. |
+| Updates / telemetry | Sparkle + Sentry | GitHub releases + log; telemetry-free (user-agent) | Parity-ish; Linux: AUR/Sparkle-equivalent. |
+
+### 8.3 Answers to the seven questions
+
+1. **Cleaner/more complete architecture?** → **Llama-macOS**, on modularity and native idiomaticism. (Windows has more features, not more architecture.)
+2. **Better model discovery / HF / downloads?** → Roughly tied; macOS slightly more decomposed (cache/auth/parsers/sidecars). Slight edge macOS for granularity; Windows for depth of failure handling.
+3. **Better hardware detection / recommendations?** → Roughly tied/deep; macOS adds `SimulatedModels` + engine-gated Discover; Windows adds battle-tested fit heuristics. Tie → port the logic.
+4. **More mature server lifecycle / orchestration?** → Windows (`LlamaManager` 5k lines, many hardening fix-branches) arguably more battle-tested; macOS `LlamaServer` is comparable and adds network exposure guard/tailscale. Tie → port the hardened logic.
+5. **Features added/improved in Windows?** → Memory-bounded residency by memory (#190), per-model overrides (#188), draft-head handling, download progress stability, toast notifications/progress, server PATH refresh for video decoders (#170), chat labels. Windows has the newer feature deltas.
+6. **Easier to translate into Linux-native?** → **macOS** — its Unix-idiomatic seams (status item≈tray, web app≈WebView/browser, Apple Events≈xdg scheme, notifications≈D-Bus, launchd≈autostart, Carbon hotkey≈X11/Wayland hotkey, NSUserDefaults≈config file) map more directly onto the Linux stack the port is already adopting (GTK4/SNI/WebKitGTK/D-Bus/desktop files). Windows' COM/WinRT/Win32 plumbing is the harder translation.
+7. **Features from each / independent?** → Take macOS as primary source (interaction model, settings, overrides, aliases, network, discover, capture, web-app chat); take Windows as secondary source for feature deltas (memory-bounded residency, per-model overrides UX, progress/toasts, hardening). Implement Linux-specific glue natively.
+
+### 8.4 Final recommendation for the best possible Linux port
+
+**Primary reference: Llama-macOS.** Adopt its architecture and interaction model as the blueprint for the Linux port (status-item/menu bar → SNI tray; web app chat → embedded WebKitGTK WebView; global hotkey → X11/Wayland; deep link → `llama://` scheme; launch/login → autostart; updates → AUR/Sparkle-style; settings → custom hotkey recorder capability).
+
+**Secondary source: Llama-Windows** for feature deltas not present/absent in macOS (memory-bounded residency, per-model overrides, toast/progress UX, download stability).
+
+**Independent implementation:** the orchestration/fit/HF/download logic itself (both codebases duplicate conceptually; port once from the most hardened variant).
+
+**Consequence for scope:** the port should be built around the macOS-shaped module decomposition (Engine, HF, Models, Server, Downloads, Menu/UI, Settings, GlobalInput, Deeplinks, System, Common, Catalog) but with the Windows feature set merged in — i.e., a superset.
+
+**Caveat:** nothing here reduces the fundamental rewrite cost; the macOS→Linux direction is chosen because its seams align with Linux-native APIs, which best serves "one to one replica… without missing any feature, quality, or speed."
 
 ---
 
-**Awaiting your approval before any implementation begins.**
+## 9. Revised implementation posture (post-macOS comparison)
+
+- No implementation has started. Branch `feat/arch-linux` intact at `6609cfd` + docs.
+- The previously recommended Rust + GTK4 + WebKitGTK stack **stands**, now informed by the macOS reference.
+- Expected deltas from the earlier recommendation: custom hotkey recorder (macOS `ShortcutRecorder`) should be part of the Linux port (a feature the Windows port lacks and the macOS port has).
+- The chat-hosting difference (macOS: browser/web-app; Windows: embedded WebView2) resolves in favor of embedded WebKitGTK for Linux fidelity.
+
+---
+
+**Awaiting your approval before any implementation begins.** Nothing has been coded since this investigation started; the only repo changes are the committed investigation artifacts on `feat/arch-linux`.
