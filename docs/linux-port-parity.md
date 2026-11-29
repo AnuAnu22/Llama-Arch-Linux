@@ -1,0 +1,127 @@
+# Llama Linux Port — Feature-Parity Checklist
+
+Living checklist for the Arch Linux port. Source of truth is the Windows
+baseline at `6609cfd` (v0.15.0), with the Llama-macOS app as the primary
+architectural reference and unmerged Windows branches consulted only where a
+feature is genuinely missing from the baseline.
+
+Legend: ✅ implemented · 🟨 in progress · ⬜ pending · ➖ platform equivalent
+
+## Target crate layout
+
+| Crate | Mirrors | Responsibility |
+| --- | --- | --- |
+| `crates/common` | `LlamaApp.Common` | Pure, testable utilities: deep links, tokenizer, GGUF, disk space, policies, secrets, update checks |
+| `crates/catalog` | `LlamaApp.Catalog` | Built-in model catalogue |
+| `crates/huggingface` | `LlamaApp.HuggingFace` | Hub client, search, repository/file resolution |
+| `crates/backend` | `LlamaApp.LlamaCpp` | Server lifecycle, model resolution, memory fit, presets, downloads |
+| `crates/shell` | `App.xaml`, `Views`, `SettingsWindow`, tray/notify/hotkey | GTK4 + WebKitGTK 6.0 application and binary |
+
+## 1. Server lifecycle (`LlamaApp.LlamaCpp/LlamaManager.cs`)
+
+| Feature | Rust target | Status |
+| --- | --- | --- |
+| Spawn managed `llama serve` | `backend::LlamaServer::spawn` | ✅ |
+| Health polling | `backend::LlamaServer::wait_for_health` | ✅ |
+| Clean stop / kill on drop | `backend::LlamaServerHandle` | ✅ |
+| Default port 9931 | `backend::DEFAULT_SERVER_PORT` | ✅ |
+| Adopt already-running server | `backend::manager` | ⬜ |
+| Loopback / specific / all-interfaces bind | `backend::listen` | ⬜ |
+| API key generation, persistence, loopback exemption | `common::server_auth` | ⬜ |
+| Idle unload, models-max, KV cache type | `backend::launch` | ⬜ |
+| Custom serve-argument policy + passthrough | `common::serve_args` | ⬜ |
+| Model presets INI + per-model overrides | `backend::presets` | ⬜ |
+| Draft-head detection / speculative decoding | `common::draft_heads` | ⬜ |
+| Restart on settings change | `backend::manager` | ⬜ |
+| Failure tails, status derivation, PID file | `backend::manager` | ⬜ |
+| Snapshot/equality + schema tests | `backend::snapshot` | ⬜ |
+
+## 2. Models, catalogue, Hugging Face
+
+| Feature | Rust target | Status |
+| --- | --- | --- |
+| Built-in catalogue | `catalog::Catalog` | ⬜ |
+| Microsoft Aion catalogue supplement (genuinely missing in baseline) | `catalog::forced` | ⬜ |
+| Hub search / pagination / failure classification | `huggingface::hub` | ⬜ |
+| Repository file listing + GGUF selection | `huggingface::repo` | ⬜ |
+| Model family metadata | `huggingface::family` | ⬜ |
+| Download with progress, speed, ETA, pause/resume/cancel | `backend::download` | ⬜ |
+| Download failure classification | `common::download_failure` | ⬜ |
+| Model load / unload / delete | `backend::manager` | ⬜ |
+| Local import (Open With, share, managed, install, enrolled folders) | `backend::local_import` | ⬜ |
+| Enrolled folder scan + watch | `backend::enrolled` | ⬜ |
+| Memory fit + context memory estimate | `backend::memory` | ⬜ |
+| Hardware fit heuristic (Fit / Might / NoWay) | `backend::fit` | ⬜ |
+| Per-model context/quantization options subrow (genuinely missing in baseline) | `shell::views::model_options` | ⬜ |
+| Model brand names / display names | `common::brands` | ⬜ |
+| Installed / family / Hub row UI parity | `shell::views` | ⬜ |
+
+## 3. Chat overlay and WebView
+
+| Feature | Rust target | Status |
+| --- | --- | --- |
+| GTK4 window hosting WebKitGTK 6.0 | `shell::window` | ✅ |
+| Load managed server chat URL | `shell::window` | ✅ |
+| Alt+Space global hotkey summon/dismiss | `shell::hotkey` | ⬜ |
+| Esc dismiss, hide-not-close, prewarm | `shell::overlay` | ⬜ |
+| Refresh semantics / monitor pin | `shell::overlay` | ⬜ |
+| WebView origin policy | `common::web_origin` | ⬜ |
+| Chat round-trip through managed server | verified via `/v1/chat/completions` | ✅ |
+
+## 4. Tray, notifications, settings
+
+| Feature | Rust target | Status |
+| --- | --- | --- |
+| StatusNotifierItem tray icon/menu | `shell::tray` | ⬜ |
+| Theme-aware icon | `shell::tray` | ⬜ |
+| Freedesktop notifications + progress/cancel actions | `shell::notify` | ⬜ |
+| Settings model + persistence | `shell::settings` | ⬜ |
+| Settings window parity | `shell::settings_window` | ⬜ |
+| Startup autostart entry | `shell::autostart` | ⬜ |
+| Logging + sanitization | `common::log` | ⬜ |
+| Update checker | `common::update` | ⬜ |
+| Secret storage via keyring | `common::secrets` | ⬜ |
+| User-agent policy | `common::user_agent` | ⬜ |
+
+## 5. Deep links, handoff, single instance
+
+| Feature | Rust target | Status |
+| --- | --- | --- |
+| `llama://` scheme handling | `shell::deeplink` | ⬜ |
+| Open With deep-link handoff (genuinely missing in baseline) | `shell::open_with` | ⬜ |
+| Single-instance handoff | `shell::instance` | ⬜ |
+| Shared image import | `common::shared_image` | ⬜ |
+
+## 6. Deliberate platform deviations
+
+| Windows behaviour | Linux equivalent | Status |
+| --- | --- | --- |
+| Mica acrylic + rounded corners | CSS/backdrop approximation; compositor blur per DE | ➖ |
+| WinRT activation/share | xdg-desktop-portal + scheme handler | ➖ |
+| DPAPI | Secret Service / keyring | ➖ |
+| MSIX / Store | native package (AUR/deb/rpm/AppImage/Flatpak) | ➖ |
+| Windows toast richness | `org.freedesktop.Notifications` actions | ➖ |
+| ARM64 Windows target | native aarch64 Linux target | ➖ |
+
+## Build requirements
+
+- Rust 1.92+ (workspace currently builds with the installed toolchain).
+- GTK4 development files (`gtk4` 4.24.x).
+- WebKitGTK 6.0 development files: Arch package `webkitgtk-6.0`.
+- `libsoup-3.0`, `javascriptcoregtk-6.0` (pulled in by the above).
+
+Build and test:
+
+```bash
+cargo check --workspace
+cargo test --workspace
+cargo build --workspace
+```
+
+Run the prototype (managed server + GTK4/WebKitGTK window):
+
+```bash
+LLAMA_BIN=/path/to/llama \
+LLAMA_MODEL=/path/to/model.gguf \
+./target/debug/llama-shell
+```

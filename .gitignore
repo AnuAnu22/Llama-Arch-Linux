@@ -428,3 +428,5 @@ FodyWeavers.xsd
 ## Custom
 riderModule.iml
 .idea/
+# Rust build artifacts (Linux port)
+/target/
