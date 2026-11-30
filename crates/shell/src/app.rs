@@ -5,7 +5,9 @@ use std::time::Duration;
 use gtk4::gio::prelude::*;
 use gtk4::{glib, Application};
 use llama_backend::{LlamaServer, LlamaServerConfig};
+use llama_common::server_auth;
 
+use crate::settings::Settings;
 use crate::window::LlamaChatWindow;
 
 /// Default chat surface URL served by the managed llama server.
@@ -14,10 +16,12 @@ pub const DEFAULT_CHAT_URL: &str = "http://127.0.0.1:9931/";
 /// How long to wait for the managed server before giving up.
 const SERVER_START_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Run the GTK application: start the managed llama server, then host it in a
-/// WebKitGTK web view.
+/// Run the GTK application: start the managed llama server from the saved
+/// settings, then host it in a WebKitGTK web view.
 pub fn run() -> glib::ExitCode {
-    let mut server = LlamaServer::new(LlamaServerConfig::from_env());
+    dispatch_startup_deep_links();
+    let settings = Settings::load(&settings_root());
+    let mut server = LlamaServer::new(server_config(&settings));
     let mut handle = server.spawn().expect("failed to spawn llama server");
     let ready = server.wait_for_health(SERVER_START_TIMEOUT);
     if !ready {
@@ -25,7 +29,6 @@ pub fn run() -> glib::ExitCode {
         server.stop(&mut handle);
         return glib::ExitCode::FAILURE;
     }
-    eprintln!("llama server is healthy");
 
     let app = Application::builder()
         .application_id("org.ggml.llama.linux")
@@ -35,4 +38,86 @@ pub fn run() -> glib::ExitCode {
         window.present();
     });
     app.run()
+}
+
+/// The per-user data root for settings (XDG config dir based).
+pub fn settings_root() -> std::path::PathBuf {
+    llama_common::paths::config_dir()
+}
+
+/// Scans the process argument list for `llama://` deep links (the desktop
+/// entry / single-instance launch path) and resolves each into an action.
+pub fn dispatch_startup_deep_links() {
+    for arg in std::env::args().skip(1) {
+        if !arg.starts_with("llama://") {
+            continue;
+        }
+        let request = llama_common::deep_link::parse(Some(&arg));
+        let action = crate::deep_link::resolve(&request);
+        match action {
+            crate::deep_link::DeepLinkAction::OpenChat { prompt } => {
+                eprintln!("deep link: open chat overlay (prompt: {:?})", prompt);
+            }
+            crate::deep_link::DeepLinkAction::LoadModel { model_id } => {
+                eprintln!("deep link: load model {model_id}");
+            }
+            crate::deep_link::DeepLinkAction::Install { repo, quant } => {
+                eprintln!("deep link: install repo {repo} quant={quant:?}");
+            }
+            crate::deep_link::DeepLinkAction::Ignore => {}
+        }
+    }
+}
+
+/// Builds the managed server configuration from the user settings.
+fn server_config(settings: &Settings) -> LlamaServerConfig {
+    let host = if settings.listen_address.trim().is_empty() {
+        "127.0.0.1".to_string()
+    } else {
+        settings.listen_address.clone()
+    };
+
+    let api_key = if server_auth::is_api_key_required(settings.require_server_api_key, Some(&host)) {
+        let key = if settings.server_api_key.trim().is_empty() {
+            llama_common::server_auth::generate_api_key()
+        } else {
+            settings.server_api_key.clone()
+        };
+        Some(key)
+    } else {
+        None
+    };
+
+    LlamaServerConfig {
+        binary: llama_backend::LlamaServerConfig::default().binary,
+        model: None,
+        port: settings.server_port,
+        host,
+        api_key,
+        preset_file: None,
+        custom_args: if settings.custom_serve_arguments.trim().is_empty() {
+            Vec::new()
+        } else {
+            llama_common::tokenize(&settings.custom_serve_arguments).expect("valid custom args")
+        },
+        draft_kind: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_chat_url_targets_the_default_server_port() {
+        assert_eq!(DEFAULT_CHAT_URL, "http://127.0.0.1:9931/");
+    }
+
+    #[test]
+    fn server_config_defaults_to_loopback_for_blank_listen_address() {
+        let settings = Settings::default();
+        let config = server_config(&settings);
+        assert_eq!(config.host, "127.0.0.1");
+        assert_eq!(config.port, 9931);
+    }
 }
