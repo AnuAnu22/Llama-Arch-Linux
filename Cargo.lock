@@ -766,7 +766,10 @@ version = "0.1.0"
 dependencies = [
  "llama-common",
  "llama-huggingface",
+ "serde",
  "serde_json",
+ "thiserror",
+ "ureq",
 ]
 
 [[package]]

@@ -42,6 +42,9 @@ pub struct Repository {
     pub display_name: String,
     pub brand: String,
     pub quant: String,
+
+    /// On-disk GGUF path when this repository describes an installed build.
+    pub local_path: Option<std::path::PathBuf>,
 }
 
 impl Repository {
@@ -69,7 +72,14 @@ impl Repository {
             display_name: String::new(),
             brand: String::new(),
             quant,
+            local_path: None,
         }
+    }
+
+    /// Attaches the on-disk GGUF path (installed builds).
+    pub fn with_local_path(mut self, path: impl Into<std::path::PathBuf>) -> Self {
+        self.local_path = Some(path.into());
+        self
     }
 
     /// The canonical server model id, with the quant suffix appended when set.
