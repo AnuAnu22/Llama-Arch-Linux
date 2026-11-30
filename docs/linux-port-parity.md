@@ -25,15 +25,17 @@ Legend: ✅ implemented · 🟨 in progress · ⬜ pending · ➖ platform equiv
 | Health polling | `backend::LlamaServer::wait_for_health` | ✅ |
 | Clean stop / kill on drop | `backend::LlamaServerHandle` | ✅ |
 | Default port 9931 | `backend::DEFAULT_SERVER_PORT` | ✅ |
-| Adopt already-running server | `backend::LlamaServer::adopt` | 🟨 |
-| Loopback / specific / all-interfaces bind | `backend::listen` | 🟨 |
+| Adopt already-running server | `backend::LlamaServer::adopt` | ✅ |
+| Loopback / specific / all-interfaces bind | `backend::LlamaServerConfig::health_host` | ✅ |
 | API key generation, persistence, loopback exemption | `common::server_auth` | ✅ |
-| Idle unload, models-max, KV cache type | `backend::launch` | 🟨 |
-| Custom serve-argument policy + passthrough | `common::serve_args` | ✅ |
+| Idle unload, models-max, KV cache type | `backend::LlamaServerConfig::full_args` | ✅ |
+| Custom serve-argument policy + passthrough | `common::serve_args` + `full_args` | ✅ |
 | Model presets INI + per-model overrides | `backend::presets` | ⬜ |
-| Draft-head detection / speculative decoding | `common::draft_heads` | 🟨 |
-| Restart on settings change | `backend::manager` | 🟨 |
-| Failure tails, status derivation, PID file | `backend::manager` | 🟨 |
+| Draft-head detection / speculative decoding | `common::draft_heads` + `--spec-type` | ✅ |
+| Restart on settings change | `backend::LlamaServer::restart` | ✅ |
+| Failure tails, status derivation, PID file | `backend::LlamaServer` | ✅ |
+| Chat completions + SSE event parsing | `backend::client`, `backend::sse` | ✅ |
+| Live spawn/health/stop integration test | `crates/backend/tests/live_server.rs` | ✅ |
 | Snapshot/equality + schema tests | `backend::snapshot` | ⬜ |
 
 ## 2. Models, catalogue, Hugging Face

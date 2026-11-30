@@ -20,13 +20,20 @@ const SERVER_START_TIMEOUT: Duration = Duration::from_secs(30);
 /// settings, then host it in a WebKitGTK web view.
 pub fn run() -> glib::ExitCode {
     dispatch_startup_deep_links();
+    gtk4::Window::set_default_icon_name("llama");
     let settings = Settings::load(&settings_root());
     let mut server = LlamaServer::new(server_config(&settings));
-    let mut handle = server.spawn().expect("failed to spawn llama server");
+    if let Err(error) = server.spawn() {
+        eprintln!("failed to spawn llama server: {error}");
+        return glib::ExitCode::FAILURE;
+    }
     let ready = server.wait_for_health(SERVER_START_TIMEOUT);
     if !ready {
         eprintln!("llama server did not become healthy in time");
-        server.stop(&mut handle);
+        for line in server.failure_tail(20).into_iter().rev() {
+            eprintln!("  llama: {line}");
+        }
+        server.stop();
         return glib::ExitCode::FAILURE;
     }
     let port = settings.server_port;

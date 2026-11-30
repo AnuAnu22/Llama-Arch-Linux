@@ -14,7 +14,10 @@ pub struct LlamaChatWindow {
 
 impl LlamaChatWindow {
     pub fn new(app: &Application, url: String) -> Self {
-        let window = ApplicationWindow::builder().application(app).build();
+        let window = ApplicationWindow::builder()
+            .application(app)
+            .title("Llama")
+            .build();
         let webview = WebView::new();
         if let Some(settings) = WebViewExt::settings(&webview) {
             settings.set_enable_write_console_messages_to_stdout(true);
