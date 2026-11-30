@@ -42,20 +42,21 @@ Legend: ✅ implemented · 🟨 in progress · ⬜ pending · ➖ platform equiv
 
 | Feature | Rust target | Status |
 | --- | --- | --- |
-| Built-in catalogue | `catalog::Catalog` | 🟨 |
-| Microsoft Aion catalogue supplement (genuinely missing in baseline) | `catalog::forced` | ⬜ |
-| Hub search / pagination / failure classification | `huggingface::hub` | 🟨 |
+| Remote catalogue (families → sizes → builds, flatten) | `catalog::fetch_families` / `flatten` | ✅ |
+| Microsoft Aion catalogue supplement (genuinely missing in baseline) | `catalog::aion` | ✅ |
+| Hub search / pagination / failure classification | `huggingface::HubClient` | 🟨 |
 | Repository file listing + GGUF selection | `huggingface::repo` | 🟨 |
 | Model family metadata | `huggingface::family` | ⬜ |
-| Download with progress, speed, ETA, pause/resume/cancel | `backend::download` | ⬜ |
+| Download with progress, speed, ETA, pause/resume/cancel | `backend::download` | 🟨 |
 | Download failure classification | `common::download_failure` | ✅ |
-| Model load / unload / delete | `backend::manager` | ⬜ |
+| Model load / unload / delete | `backend::models` + `backend::manager` | ✅ |
 | Local import (Open With, share, managed, install, enrolled folders) | `backend::local_import` | ⬜ |
 | Enrolled folder scan + watch | `backend::enrolled` | ⬜ |
 | Memory fit + context memory estimate | `backend::memory` | ⬜ |
 | Hardware fit heuristic (Fit / Might / NoWay) | `backend::fit` | ⬜ |
 | Per-model context/quantization options subrow (genuinely missing in baseline) | `shell::views::model_options` | ⬜ |
 | Model brand names / display names | `common::brands` | 🟨 |
+| Installed models from the Hub cache | `catalog::fetch_local` | ✅ |
 | Installed / family / Hub row UI parity | `shell::views` | ⬜ |
 
 ## 3. Chat overlay and WebView

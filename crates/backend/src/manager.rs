@@ -5,6 +5,8 @@ use std::time::Duration;
 use crate::client::chat_completion;
 use crate::client::ChatCompletionResponse;
 use crate::client::ChatMessage;
+use crate::download::DownloadHandle;
+use crate::models::{self, ServerModel};
 use crate::LlamaServer;
 use crate::LlamaServerConfig;
 use crate::ServerStatus;
@@ -82,6 +84,46 @@ impl LlamaManager {
     /// The most recent captured output lines, newest first.
     pub fn failure_tail(&self, max_lines: usize) -> Vec<String> {
         self.server.failure_tail(max_lines)
+    }
+
+    /// The server's model list (`GET /models`).
+    pub fn models(&self) -> Result<Vec<ServerModel>, String> {
+        models::list_models(self.server.config(), false)
+    }
+
+    /// Re-reads presets and returns the server's model list
+    /// (`GET /models?reload=1`).
+    pub fn reload_models(&self) -> Result<Vec<ServerModel>, String> {
+        models::list_models(self.server.config(), true)
+    }
+
+    /// Loads a model (downloading it first when it is not in the cache).
+    pub fn load_model(&mut self, model_id: &str, context_length: Option<i64>) -> Result<(), String> {
+        if self.status() != ServerStatus::Running {
+            return Err("llama server is not running".to_string());
+        }
+        models::load_model(self.server.config(), model_id, context_length)
+    }
+
+    /// Unloads a model from memory.
+    pub fn unload_model(&mut self, model_id: &str) -> Result<(), String> {
+        if self.status() != ServerStatus::Running {
+            return Err("llama server is not running".to_string());
+        }
+        models::unload_model(self.server.config(), model_id)
+    }
+
+    /// Deletes a cached model and its files.
+    pub fn delete_model(&mut self, model_id: &str) -> Result<(), String> {
+        if self.status() != ServerStatus::Running {
+            return Err("llama server is not running".to_string());
+        }
+        models::delete_model(self.server.config(), model_id)
+    }
+
+    /// Starts a model download and returns a pollable handle.
+    pub fn start_download(&self, model_id: &str) -> DownloadHandle {
+        DownloadHandle::start(self.server.config().clone(), model_id)
     }
 
     /// Sends a chat completion through the managed server.

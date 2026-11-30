@@ -14,7 +14,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub mod client;
+pub mod download;
 pub mod manager;
+pub mod models;
 pub mod sse;
 
 use llama_common::DraftHeadKind;
