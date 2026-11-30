@@ -1,8 +1,11 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/common",
     "crates/backend",
     "crates/shell",
+    "crates/huggingface",
+    "crates/catalog",
 ]
 
 [workspace.package]

@@ -1,0 +1,10 @@
+[package]
+name = "llama-catalog"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+llama-common = { path = "../common" }
+llama-huggingface = { path = "../huggingface" }
+serde_json = "1"
