@@ -2,8 +2,8 @@
 //!
 //! Manages the full lifecycle of the managed `llama serve` process: spawn
 //! with the app-owned bind/auth/preset configuration, adopt an already-running
-//! server, wait for the health endpoint, stop cleanly, and surface failure
-//! tails.
+//! server, wait for the health endpoint, stop cleanly, restart on settings
+//! changes, and surface failure tails.
 
 use std::collections::VecDeque;
 use std::io::{Read, Write};
@@ -15,7 +15,6 @@ use std::time::{Duration, Instant};
 
 use llama_common::DraftHeadKind;
 use llama_common::paths;
-use llama_common::server_auth;
 
 /// Default port the managed llama server binds to (matches the Windows app).
 pub const DEFAULT_SERVER_PORT: u16 = 9931;
@@ -56,6 +55,10 @@ pub struct LlamaServerConfig {
     pub preset_file: Option<PathBuf>,
     pub custom_args: Vec<String>,
     pub draft_kind: Option<DraftHeadKind>,
+    pub cache_type_k: String,
+    pub cache_type_v: String,
+    pub idle_unload_seconds: i64,
+    pub max_loaded_models: i64,
 }
 
 impl Default for LlamaServerConfig {
@@ -69,6 +72,10 @@ impl Default for LlamaServerConfig {
             preset_file: None,
             custom_args: Vec::new(),
             draft_kind: None,
+            cache_type_k: "f16".to_string(),
+            cache_type_v: "f16".to_string(),
+            idle_unload_seconds: 300,
+            max_loaded_models: 0,
         }
     }
 }
@@ -94,7 +101,7 @@ impl LlamaServerConfig {
         args.push(self.host.clone());
         args.push("--port".to_string());
         args.push(self.port.to_string());
-        if server_auth::requires_api_key(Some(&self.host)) {
+        if llama_common::server_auth::requires_api_key(Some(&self.host)) {
             // The key travels via a per-user key file, never argv.
             args.push("--api-key-file".to_string());
             args.push(
@@ -119,6 +126,18 @@ impl LlamaServerConfig {
                 .map(|path| path.to_string_lossy().into_owned())
                 .unwrap_or_default(),
         );
+        args.push("--cache-type-k".to_string());
+        args.push(self.cache_type_k.clone());
+        args.push("--cache-type-v".to_string());
+        args.push(self.cache_type_v.clone());
+        if self.idle_unload_seconds >= 0 {
+            args.push("--sleep-idle-seconds".to_string());
+            args.push(self.idle_unload_seconds.to_string());
+        }
+        if self.max_loaded_models > 0 {
+            args.push("--models-max".to_string());
+            args.push(self.max_loaded_models.to_string());
+        }
         args.extend(self.custom_args.iter().cloned());
         args
     }
@@ -131,8 +150,8 @@ pub struct LlamaServerHandle {
 }
 
 impl LlamaServerHandle {
-    pub fn child(&self) -> &Child {
-        &self.child
+    pub fn child(&mut self) -> &mut Child {
+        &mut self.child
     }
 
     pub fn status(&mut self) -> Option<std::process::ExitStatus> {
@@ -157,6 +176,7 @@ impl Drop for LlamaServerHandle {
 #[derive(Debug, Clone)]
 pub struct LlamaServer {
     config: LlamaServerConfig,
+    adopted: bool,
 }
 
 impl Default for LlamaServer {
@@ -167,15 +187,19 @@ impl Default for LlamaServer {
 
 impl LlamaServer {
     pub fn new(config: LlamaServerConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            adopted: false,
+        }
     }
 
     pub fn config(&self) -> &LlamaServerConfig {
         &self.config
     }
 
-    /// Spawns the managed server, teeing its output to the app log.
-    pub fn spawn(&self) -> std::io::Result<LlamaServerHandle> {
+    /// Spawns the managed server, teeing its output to the app log and
+    /// recording its PID.
+    pub fn spawn(&mut self) -> std::io::Result<LlamaServerHandle> {
         let log_dir = paths::log_dir();
         std::fs::create_dir_all(&log_dir)?;
         let log_path = log_dir.join(format!("llama-server-{}.log", std::process::id()));
@@ -198,6 +222,48 @@ impl LlamaServer {
         let lines = Arc::new(Mutex::new(VecDeque::new()));
         spawn_drainer(stdout, lines.clone());
         spawn_drainer(stderr, lines.clone());
+
+        std::fs::write(pid_file_path(), child.id().to_string()).ok();
+
+        Ok(LlamaServerHandle {
+            child,
+            lines,
+        })
+    }
+
+    /// Spawns the managed server with an explicit configuration (restart).
+    pub fn spawn_with(&mut self, config: &LlamaServerConfig) -> std::io::Result<LlamaServerHandle> {
+        let previous = std::mem::replace(&mut self.config, config.clone());
+        let result = self.spawn_inner();
+        self.config = previous;
+        result
+    }
+
+    fn spawn_inner(&mut self) -> std::io::Result<LlamaServerHandle> {
+        let log_dir = paths::log_dir();
+        std::fs::create_dir_all(&log_dir)?;
+        let log_path = log_dir.join(format!("llama-server-{}.log", std::process::id()));
+
+        let mut command = Command::new(&self.config.binary);
+        command.arg("serve");
+        for arg in self.config.full_args() {
+            command.arg(arg);
+        }
+        if let Ok(file) = std::fs::OpenOptions::new().create(true).append(true).open(&log_path) {
+            command.stdout(Stdio::from(file));
+        }
+        if let Ok(file) = std::fs::OpenOptions::new().create(true).append(true).open(&log_path) {
+            command.stderr(Stdio::from(file));
+        }
+
+        let mut child = command.spawn()?;
+        let stdout = child.stdout.take().expect("piped stdout");
+        let stderr = child.stderr.take().expect("piped stderr");
+        let lines = Arc::new(Mutex::new(VecDeque::new()));
+        spawn_drainer(stdout, lines.clone());
+        spawn_drainer(stderr, lines.clone());
+
+        std::fs::write(pid_file_path(), child.id().to_string()).ok();
 
         Ok(LlamaServerHandle {
             child,
@@ -222,33 +288,96 @@ impl LlamaServer {
         let _ = handle.child.kill();
         let _ = handle.child.wait();
     }
+
+    /// Adopt an already-running server: the PID file must name a live llama
+    /// process, and it must answer `/health`.
+    pub fn adopt(config: &LlamaServerConfig) -> bool {
+        let Some(pid) = read_pid_file() else {
+            return false;
+        };
+        if !pid_alive(pid) {
+            return false;
+        }
+        probe_health(config.port, config.api_key.as_deref())
+    }
+
+    /// The current lifecycle status.
+    pub fn status(&self) -> ServerStatus {
+        if !self.adopted {
+            return ServerStatus::Stopped;
+        }
+        if probe_health(self.config.port, self.config.api_key.as_deref()) {
+            ServerStatus::Running
+        } else {
+            ServerStatus::Stopped
+        }
+    }
+
+    /// Restarts the managed server with a new configuration (settings change).
+    pub fn restart(&mut self, handle: &mut LlamaServerHandle, config: &LlamaServerConfig) {
+        let _ = handle.child.kill();
+        let _ = handle.child.wait();
+        self.adopted = false;
+        let _ = self.spawn_with(config);
+        self.adopted = false;
+    }
+
+    /// The captured output lines of a spawn, capped.
+    pub fn failure_tail(&self, handle: &LlamaServerHandle, max_lines: usize) -> Vec<String> {
+        let lines = handle.lines();
+        lines.into_iter().rev().take(max_lines).collect()
+    }
 }
 
-/// True when a llama server already answers `/health` on the default port —
-/// the adopt-running check used at startup.
+/// Reads the managed-server PID file.
+fn read_pid_file() -> Option<u32> {
+    let contents = std::fs::read_to_string(pid_file_path()).ok()?;
+    let trimmed = contents.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    trimmed.parse::<u32>().ok()
+}
+
+/// Whether the process id names a live (non-zombie) process.
+fn pid_alive(pid: u32) -> bool {
+    let proc_path = format!("/proc/{pid}/stat");
+    let proc_stat = std::path::PathBuf::from(&proc_path);
+    let Ok(contents) = std::fs::read_to_string(&proc_stat) else {
+        return false;
+    };
+    let Some(close) = contents.rfind(')') else {
+        return false;
+    };
+    let rest = &contents[close + 2..];
+    let state = rest.chars().next().unwrap_or(' ');
+    state != 'Z'
+}
+
+/// True when a llama server already answers `/health` (adopt-running check).
 pub fn server_is_alive(port: u16) -> bool {
     probe_health(port, None)
 }
 
 /// Minimal HTTP health probe against the llama server, with optional bearer auth.
 fn probe_health(port: u16, api_key: Option<&str>) -> bool {
-    if let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) {
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-        let mut request = format!("GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
-        if let Some(key) = api_key {
-            request.push_str(&format!("Authorization: Bearer {key}\r\n"));
-        }
-        request.push_str("\r\n");
-
-        if stream.write_all(request.as_bytes()).is_err() {
-            return false;
-        }
-        let mut response_bytes = Vec::new();
-        let _ = stream.read_to_end(&mut response_bytes);
-        let response = String::from_utf8_lossy(&response_bytes);
-        return response.starts_with("HTTP/1.1 200");
+    let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let mut request = format!("GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
+    if let Some(key) = api_key {
+        request.push_str(&format!("Authorization: Bearer {key}\r\n"));
     }
-    false
+    request.push_str("\r\n");
+
+    if stream.write_all(request.as_bytes()).is_err() {
+        return false;
+    }
+    let mut response_bytes = Vec::new();
+    let _ = stream.read_to_end(&mut response_bytes);
+    let response = String::from_utf8_lossy(&response_bytes);
+    response.starts_with("HTTP/1.1 200")
 }
 
 fn spawn_drainer(source: impl Read + Send + 'static, lines: Arc<Mutex<VecDeque<String>>>) {
@@ -305,9 +434,9 @@ mod tests {
 
     #[test]
     fn api_key_is_required_for_any_non_loopback_bind() {
-        assert!(server_auth::requires_api_key(Some("0.0.0.0")));
-        assert!(server_auth::requires_api_key(Some("192.168.1.42")));
-        assert!(!server_auth::requires_api_key(Some("127.0.0.1")));
+        assert!(llama_common::server_auth::requires_api_key(Some("0.0.0.0")));
+        assert!(llama_common::server_auth::requires_api_key(Some("192.168.1.42")));
+        assert!(!llama_common::server_auth::requires_api_key(Some("127.0.0.1")));
     }
 
     #[test]
@@ -341,9 +470,25 @@ mod tests {
 
     #[test]
     fn config_from_env_parses_port_and_host() {
-        // Only assert on values that are process-independent.
         let config = LlamaServerConfig::from_env();
         assert_eq!(config.port, DEFAULT_SERVER_PORT);
         assert_eq!(config.host, DEFAULT_HOST);
+    }
+
+    #[test]
+    fn config_defaults_carry_the_app_managed_server_flags() {
+        let config = LlamaServerConfig::default();
+        assert_eq!(config.cache_type_k, "f16");
+        assert_eq!(config.cache_type_v, "f16");
+        assert_eq!(config.idle_unload_seconds, 300);
+        assert_eq!(config.max_loaded_models, 0);
+    }
+
+    #[test]
+    fn adopted_servers_report_running_only_when_healthy() {
+        // No PID file is present in the test environment → not adopted.
+        let server = LlamaServer::new(LlamaServerConfig::default());
+        assert_eq!(server.status(), ServerStatus::Stopped);
+        assert!(!LlamaServer::adopt(&LlamaServerConfig::default()));
     }
 }

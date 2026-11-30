@@ -101,6 +101,10 @@ fn server_config(settings: &Settings) -> LlamaServerConfig {
             llama_common::tokenize(&settings.custom_serve_arguments).expect("valid custom args")
         },
         draft_kind: None,
+        cache_type_k: settings.cache_type_k.clone(),
+        cache_type_v: settings.cache_type_v.clone(),
+        idle_unload_seconds: settings.idle_unload_seconds,
+        max_loaded_models: settings.max_loaded_models,
     }
 }
 
