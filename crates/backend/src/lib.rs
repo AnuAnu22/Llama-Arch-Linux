@@ -13,6 +13,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+pub mod sse;
+
 use llama_common::DraftHeadKind;
 use llama_common::paths;
 

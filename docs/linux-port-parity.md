@@ -25,35 +25,35 @@ Legend: ✅ implemented · 🟨 in progress · ⬜ pending · ➖ platform equiv
 | Health polling | `backend::LlamaServer::wait_for_health` | ✅ |
 | Clean stop / kill on drop | `backend::LlamaServerHandle` | ✅ |
 | Default port 9931 | `backend::DEFAULT_SERVER_PORT` | ✅ |
-| Adopt already-running server | `backend::manager` | ⬜ |
-| Loopback / specific / all-interfaces bind | `backend::listen` | ⬜ |
-| API key generation, persistence, loopback exemption | `common::server_auth` | ⬜ |
-| Idle unload, models-max, KV cache type | `backend::launch` | ⬜ |
-| Custom serve-argument policy + passthrough | `common::serve_args` | ⬜ |
+| Adopt already-running server | `backend::LlamaServer::adopt` | 🟨 |
+| Loopback / specific / all-interfaces bind | `backend::listen` | 🟨 |
+| API key generation, persistence, loopback exemption | `common::server_auth` | ✅ |
+| Idle unload, models-max, KV cache type | `backend::launch` | 🟨 |
+| Custom serve-argument policy + passthrough | `common::serve_args` | ✅ |
 | Model presets INI + per-model overrides | `backend::presets` | ⬜ |
-| Draft-head detection / speculative decoding | `common::draft_heads` | ⬜ |
-| Restart on settings change | `backend::manager` | ⬜ |
-| Failure tails, status derivation, PID file | `backend::manager` | ⬜ |
+| Draft-head detection / speculative decoding | `common::draft_heads` | 🟨 |
+| Restart on settings change | `backend::manager` | 🟨 |
+| Failure tails, status derivation, PID file | `backend::manager` | 🟨 |
 | Snapshot/equality + schema tests | `backend::snapshot` | ⬜ |
 
 ## 2. Models, catalogue, Hugging Face
 
 | Feature | Rust target | Status |
 | --- | --- | --- |
-| Built-in catalogue | `catalog::Catalog` | ⬜ |
+| Built-in catalogue | `catalog::Catalog` | 🟨 |
 | Microsoft Aion catalogue supplement (genuinely missing in baseline) | `catalog::forced` | ⬜ |
-| Hub search / pagination / failure classification | `huggingface::hub` | ⬜ |
-| Repository file listing + GGUF selection | `huggingface::repo` | ⬜ |
+| Hub search / pagination / failure classification | `huggingface::hub` | 🟨 |
+| Repository file listing + GGUF selection | `huggingface::repo` | 🟨 |
 | Model family metadata | `huggingface::family` | ⬜ |
 | Download with progress, speed, ETA, pause/resume/cancel | `backend::download` | ⬜ |
-| Download failure classification | `common::download_failure` | ⬜ |
+| Download failure classification | `common::download_failure` | ✅ |
 | Model load / unload / delete | `backend::manager` | ⬜ |
 | Local import (Open With, share, managed, install, enrolled folders) | `backend::local_import` | ⬜ |
 | Enrolled folder scan + watch | `backend::enrolled` | ⬜ |
 | Memory fit + context memory estimate | `backend::memory` | ⬜ |
 | Hardware fit heuristic (Fit / Might / NoWay) | `backend::fit` | ⬜ |
 | Per-model context/quantization options subrow (genuinely missing in baseline) | `shell::views::model_options` | ⬜ |
-| Model brand names / display names | `common::brands` | ⬜ |
+| Model brand names / display names | `common::brands` | 🟨 |
 | Installed / family / Hub row UI parity | `shell::views` | ⬜ |
 
 ## 3. Chat overlay and WebView
@@ -65,7 +65,7 @@ Legend: ✅ implemented · 🟨 in progress · ⬜ pending · ➖ platform equiv
 | Alt+Space global hotkey summon/dismiss | `shell::hotkey` | ⬜ |
 | Esc dismiss, hide-not-close, prewarm | `shell::overlay` | ⬜ |
 | Refresh semantics / monitor pin | `shell::overlay` | ⬜ |
-| WebView origin policy | `common::web_origin` | ⬜ |
+| WebView origin policy | `common::web_origin` | 🟨 |
 | Chat round-trip through managed server | verified via `/v1/chat/completions` | ✅ |
 
 ## 4. Tray, notifications, settings
@@ -75,22 +75,22 @@ Legend: ✅ implemented · 🟨 in progress · ⬜ pending · ➖ platform equiv
 | StatusNotifierItem tray icon/menu | `shell::tray` | ⬜ |
 | Theme-aware icon | `shell::tray` | ⬜ |
 | Freedesktop notifications + progress/cancel actions | `shell::notify` | ⬜ |
-| Settings model + persistence | `shell::settings` | ⬜ |
+| Settings model + persistence | `shell::settings` | 🟨 |
 | Settings window parity | `shell::settings_window` | ⬜ |
 | Startup autostart entry | `shell::autostart` | ⬜ |
-| Logging + sanitization | `common::log` | ⬜ |
-| Update checker | `common::update` | ⬜ |
-| Secret storage via keyring | `common::secrets` | ⬜ |
-| User-agent policy | `common::user_agent` | ⬜ |
+| Logging + sanitization | `common::log` | 🟨 |
+| Update checker | `common::update` | 🟨 |
+| Secret storage via keyring | `common::secrets` | 🟨 |
+| User-agent policy | `common::user_agent` | 🟨 |
 
 ## 5. Deep links, handoff, single instance
 
 | Feature | Rust target | Status |
 | --- | --- | --- |
-| `llama://` scheme handling | `shell::deeplink` | ⬜ |
-| Open With deep-link handoff (genuinely missing in baseline) | `shell::open_with` | ⬜ |
-| Single-instance handoff | `shell::instance` | ⬜ |
-| Shared image import | `common::shared_image` | ⬜ |
+| `llama://` scheme handling | `shell::deeplink` | 🟨 |
+| Open With deep-link handoff (genuinely missing in baseline) | `shell::open_with` | 🟨 |
+| Single-instance handoff | `shell::instance` | 🟨 |
+| Shared image import | `common::shared_image` | 🟨 |
 
 ## 6. Deliberate platform deviations
 
