@@ -29,15 +29,25 @@ pub fn run() -> glib::ExitCode {
         server.stop(&mut handle);
         return glib::ExitCode::FAILURE;
     }
+    let port = settings.server_port;
+    let listen_address = settings.listen_address.clone();
+    drop(settings);
 
     let app = Application::builder()
         .application_id("org.ggml.llama.linux")
         .build();
-    app.connect_activate(|app| {
-        let window = LlamaChatWindow::new(app, DEFAULT_CHAT_URL.to_string());
+    app.connect_activate(move |app| {
+        let window = LlamaChatWindow::new(app, chat_url(port, &listen_address));
         window.present();
     });
     app.run()
+}
+
+/// The chat surface URL for the managed server: loopback when the server binds
+/// loopback, the chosen interface otherwise.
+pub fn chat_url(port: u16, listen_address: &str) -> String {
+    let host = if listen_address.trim().is_empty() { "127.0.0.1" } else { listen_address.trim() };
+    format!("http://{host}:{port}/")
 }
 
 /// The per-user data root for settings (XDG config dir based).
@@ -115,6 +125,14 @@ mod tests {
     #[test]
     fn default_chat_url_targets_the_default_server_port() {
         assert_eq!(DEFAULT_CHAT_URL, "http://127.0.0.1:9931/");
+    }
+
+    #[test]
+    fn chat_url_uses_the_bound_host_and_port() {
+        assert_eq!(chat_url(9931, "127.0.0.1"), "http://127.0.0.1:9931/");
+        assert_eq!(chat_url(9932, "0.0.0.0"), "http://0.0.0.0:9932/");
+        assert_eq!(chat_url(9933, "192.168.1.42"), "http://192.168.1.42:9933/");
+        assert_eq!(chat_url(9934, "  "), "http://127.0.0.1:9934/");
     }
 
     #[test]
