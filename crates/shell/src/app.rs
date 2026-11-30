@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use gtk4::gio::prelude::*;
 use gtk4::{glib, Application};
+use llama_backend::presets::PresetConfig;
 use llama_backend::{LlamaServer, LlamaServerConfig};
 use llama_common::server_auth;
 
@@ -22,7 +23,8 @@ pub fn run() -> glib::ExitCode {
     dispatch_startup_deep_links();
     gtk4::Window::set_default_icon_name("llama");
     let settings = Settings::load(&settings_root());
-    let mut server = LlamaServer::new(server_config(&settings));
+    let preset_file = write_preset_file(&settings);
+    let mut server = LlamaServer::new(server_config(&settings, preset_file));
     if let Err(error) = server.spawn() {
         eprintln!("failed to spawn llama server: {error}");
         return glib::ExitCode::FAILURE;
@@ -86,8 +88,33 @@ pub fn dispatch_startup_deep_links() {
     }
 }
 
+/// Builds the per-model preset data from the user settings.
+pub fn preset_config(settings: &Settings) -> PresetConfig {
+    let mut preset = PresetConfig::default();
+    for (model, context) in &settings.model_context_lengths {
+        preset.context_lengths.insert(model.clone(), *context);
+    }
+    for (model, kind) in &settings.model_speculative_types {
+        preset.speculative_types.insert(model.clone(), kind.clone());
+    }
+    let cache = settings.cache_directory.clone();
+    for model in llama_backend::enrolled::scan(&settings.model_folders, &[cache]) {
+        preset.enrolled_models.insert(model.name.clone(), model);
+    }
+    preset
+}
+
+/// Renders and writes the preset INI the server is launched with.
+fn write_preset_file(settings: &Settings) -> Option<std::path::PathBuf> {
+    llama_backend::presets::write(
+        &preset_config(settings),
+        &llama_backend::presets::preset_path(),
+    )
+    .ok()
+}
+
 /// Builds the managed server configuration from the user settings.
-fn server_config(settings: &Settings) -> LlamaServerConfig {
+fn server_config(settings: &Settings, preset_file: Option<std::path::PathBuf>) -> LlamaServerConfig {
     let host = if settings.listen_address.trim().is_empty() {
         "127.0.0.1".to_string()
     } else {
@@ -111,7 +138,7 @@ fn server_config(settings: &Settings) -> LlamaServerConfig {
         port: settings.server_port,
         host,
         api_key,
-        preset_file: None,
+        preset_file,
         custom_args: if settings.custom_serve_arguments.trim().is_empty() {
             Vec::new()
         } else {
@@ -145,8 +172,26 @@ mod tests {
     #[test]
     fn server_config_defaults_to_loopback_for_blank_listen_address() {
         let settings = Settings::default();
-        let config = server_config(&settings);
+        let config = server_config(&settings, None);
         assert_eq!(config.host, "127.0.0.1");
         assert_eq!(config.port, 9931);
+        assert!(config.preset_file.is_none());
+    }
+
+    #[test]
+    fn preset_config_carries_context_and_speculative_overrides() {
+        let mut settings = Settings::default();
+        settings
+            .model_context_lengths
+            .insert("org/a-GGUF:Q4_K_M".into(), 8192);
+        settings
+            .model_speculative_types
+            .insert("org/a-GGUF:Q4_K_M".into(), "draft-simple".into());
+        let preset = preset_config(&settings);
+        assert_eq!(preset.context_lengths["org/a-GGUF:Q4_K_M"], 8192);
+        assert_eq!(preset.speculative_types["org/a-GGUF:Q4_K_M"], "draft-simple");
+        let ini = llama_backend::presets::render(&preset);
+        assert!(ini.contains("ctx-size = 8192"));
+        assert!(ini.contains("spec-type = draft-simple"));
     }
 }

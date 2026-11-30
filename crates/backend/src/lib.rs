@@ -15,8 +15,10 @@ use std::time::{Duration, Instant};
 
 pub mod client;
 pub mod download;
+pub mod enrolled;
 pub mod manager;
 pub mod models;
+pub mod presets;
 pub mod sse;
 
 use llama_common::DraftHeadKind;
