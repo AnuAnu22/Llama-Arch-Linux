@@ -755,6 +755,9 @@ name = "llama-backend"
 version = "0.1.0"
 dependencies = [
  "llama-common",
+ "serde",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]
