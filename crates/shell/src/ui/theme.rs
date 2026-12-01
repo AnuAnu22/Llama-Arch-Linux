@@ -130,6 +130,70 @@ window.llama-flyout {
   color: @llama-fg;
   font-size: 14px;
 }
+
+window.llama-settings {
+  background-color: #202020;
+  color: @llama-fg;
+}
+
+.llama-settings-titlebar {
+  padding: 8px 10px;
+  background-color: #2B2B2B;
+  border-bottom: 1px solid @llama-divider;
+}
+
+.llama-settings-title {
+  font-size: 12px;
+  font-weight: bold;
+  color: @llama-fg-secondary;
+}
+
+.llama-settings-nav {
+  background-color: transparent;
+  padding: 10px 6px;
+}
+
+.llama-settings-nav row {
+  border-radius: 6px;
+  color: @llama-fg-secondary;
+  font-size: 13px;
+}
+
+.llama-settings-nav row:hover {
+  background-color: @llama-subtle;
+}
+
+.llama-settings-nav row:selected {
+  background-color: rgba(255, 138, 61, 0.16);
+  color: @llama-fg;
+  box-shadow: inset 3px 0 0 @llama-brand;
+}
+
+.llama-settings-heading {
+  font-size: 20px;
+  font-weight: bold;
+  color: @llama-fg;
+}
+
+.llama-card-title {
+  font-size: 13px;
+  font-weight: bold;
+  color: @llama-fg;
+}
+
+.llama-card {
+  padding: 14px 16px;
+}
+
+.llama-settings-footer {
+  padding: 10px 16px;
+  background-color: #2B2B2B;
+  border-top: 1px solid @llama-divider;
+}
+
+.llama-error {
+  color: @llama-danger;
+}
 ";
 
 /// Loads the Fluent-like stylesheet onto the display. Called once at app start.

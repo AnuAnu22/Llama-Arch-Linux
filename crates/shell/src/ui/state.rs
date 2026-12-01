@@ -53,6 +53,12 @@ impl ServerRuntime {
         self.server.set_config(self.config.clone());
     }
 
+    /// Replaces the whole server configuration (next spawn/restart uses it).
+    pub fn set_config(&mut self, config: LlamaServerConfig) {
+        self.config = config.clone();
+        self.server.set_config(config);
+    }
+
     pub fn preset_file(&self) -> Option<PathBuf> {
         self.config.preset_file.clone()
     }
@@ -224,6 +230,15 @@ impl FlyoutState {
 
     pub fn server_status(&self) -> ServerStatus {
         self.server.borrow().status()
+    }
+
+    /// The id of the model the server currently has loaded, if any.
+    pub fn loaded_model_id(&self) -> Option<String> {
+        self.installed
+            .borrow()
+            .iter()
+            .find(|model| model.status.eq_ignore_ascii_case("loaded"))
+            .map(|model| model.id.clone())
     }
 
     pub fn preset_config(&self) -> PresetConfig {

@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
@@ -13,9 +14,13 @@ use llama_backend::LlamaServerConfig;
 use llama_backend::presets::PresetConfig;
 use llama_common::server_auth;
 
+use crate::hotkey::{GlobalHotkey, HotkeyEvent};
 use crate::settings::Settings;
+use crate::tray::TrayAction;
 use crate::ui::flyout::{FlyoutCommand, LlamaFlyout};
+use crate::ui::settings_window::SettingsWindow;
 use crate::ui::state::FlyoutState;
+use crate::window::ChatOverlay;
 
 /// Default chat surface URL served by the managed llama server.
 pub const DEFAULT_CHAT_URL: &str = "http://127.0.0.1:9931/";
@@ -41,17 +46,21 @@ enum StartupEvent {
 }
 
 /// Run the GTK application: provision llama.cpp if needed, then host the
-/// managed server in a WebKitGTK web view. All slow work runs off the GTK
+/// managed server in a WebKitGTK overlay. All slow work runs off the GTK
 /// thread so the flyout appears immediately.
 pub fn run() -> glib::ExitCode {
     dispatch_startup_deep_links();
+    // Launcher entry + llama:// association + hicolor icon. Best effort, and
+    // needed before the GlobalShortcuts portal can identify the app.
+    let _ = crate::desktop_entry::install();
+
     let settings = Settings::load(&settings_root());
     let preset_file = write_preset_file(&settings);
     let config = server_config(&settings, preset_file);
     let state = Arc::new(FlyoutState::new(settings.clone(), config));
 
     let app = Application::builder()
-        .application_id("org.ggml.llama.linux")
+        .application_id(crate::autostart::APP_ID)
         .build();
 
     app.connect_startup(|_| {
@@ -76,15 +85,52 @@ pub fn run() -> glib::ExitCode {
         let slot: Rc<RefCell<Option<Rc<LlamaFlyout>>>> = Rc::new(RefCell::new(None));
         let cpp_version: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
 
+        let (sender, receiver) = mpsc::channel();
+
+        // The chat overlay is created (and prewarmed) before anything can
+        // summon it, mirroring the Windows `_overlay = new OverlayWindow()`.
+        let overlay = Rc::new(ChatOverlay::new(
+            app,
+            chat_url(
+                settings_for_activate.server_port,
+                &settings_for_activate.listen_address,
+            ),
+        ));
+
+        // Settings window: built once, hidden until asked for. Saving applies
+        // the endpoint/model settings and restarts a running managed server.
+        let settings_window = {
+            let state = state.clone();
+            let overlay = overlay.clone();
+            let sender = sender.clone();
+            let save: crate::ui::settings_window::SaveHandler = Rc::new(move |settings| {
+                let restarted = apply_settings(&state, &overlay, settings)?;
+                if restarted {
+                    let config = state.server.borrow().config().clone();
+                    spawn_health_probe(sender.clone(), config);
+                }
+                Ok(())
+            });
+            Rc::new(SettingsWindow::new(
+                app,
+                settings_root(),
+                Settings::load(&settings_root()),
+                save,
+            ))
+        };
+
         let command = {
             let weak = Rc::downgrade(&slot);
             let app = app.clone();
             let state = state.clone();
+            let overlay = overlay.clone();
+            let settings_window = settings_window.clone();
             Rc::new(move |command: &FlyoutCommand| {
                 let Some(flyout) = upgrade(&weak) else { return };
                 match command {
                     FlyoutCommand::OpenSettings => {
-                        eprintln!("flyout: open settings");
+                        let _ = &flyout;
+                        settings_window.present();
                     }
                     FlyoutCommand::Quit => {
                         state.server.borrow_mut().stop();
@@ -99,11 +145,7 @@ pub fn run() -> glib::ExitCode {
                         flyout.update_status("starting", None);
                     }
                     FlyoutCommand::OpenChat => {
-                        let url = chat_url(
-                            state.settings.borrow().server_port,
-                            &state.settings.borrow().listen_address,
-                        );
-                        let _ = gtk4::gio::AppInfo::launch_default_for_uri(&url, None::<&gtk4::gio::AppLaunchContext>);
+                        overlay.summon(state.loaded_model_id().as_deref());
                     }
                 }
             })
@@ -120,17 +162,19 @@ pub fn run() -> glib::ExitCode {
 
         let chat = {
             let state = state.clone();
+            let overlay = overlay.clone();
             Rc::new(move |model_id: &str| {
                 if !model_id.is_empty() {
                     if let Err(error) = state.load(model_id) {
                         eprintln!("load {model_id} failed: {error}");
                     }
                 }
-                let url = chat_url(
-                    state.settings.borrow().server_port,
-                    &state.settings.borrow().listen_address,
-                );
-                let _ = gtk4::gio::AppInfo::launch_default_for_uri(&url, None::<&gtk4::gio::AppLaunchContext>);
+                let id = if model_id.is_empty() {
+                    state.loaded_model_id()
+                } else {
+                    Some(model_id.to_string())
+                };
+                overlay.summon(id.as_deref());
             })
         };
 
@@ -186,9 +230,39 @@ pub fn run() -> glib::ExitCode {
         flyout.update_status("starting", None);
         flyout.set_empty_text("Checking llama.cpp…");
 
-        let (sender, receiver) = mpsc::channel();
+        // Tray: the entry point once the flyout is dismissed. State shared with
+        // the pump keeps the Start/Stop menu live without touching GTK from
+        // the tray thread.
+        let running = Arc::new(AtomicBool::new(false));
+        let (tray_sender, tray_receiver) = mpsc::channel();
+        let tray = crate::tray::spawn(
+            tray_sender,
+            running.clone(),
+            format!("llama.cpp · {}", env!("CARGO_PKG_VERSION")),
+        );
+
+        // Global hotkey through the desktop portal; the sender feeds the same
+        // pump as tray actions.
+        let (hotkey_sender, hotkey_receiver) = mpsc::channel();
+        let hotkey: Option<GlobalHotkey> = crate::hotkey::start(hotkey_sender);
+
         spawn_provisioning(sender.clone(), &settings_for_activate);
-        spawn_ui_pump(receiver, sender, flyout, state, cpp_version);
+        spawn_ui_pump(UiPump {
+            receiver,
+            sender,
+            flyout,
+            state,
+            cpp_version,
+            app: app.clone(),
+            settings: settings_for_activate.clone(),
+            tray: tray_receiver,
+            running,
+            _tray: tray,
+            overlay,
+            settings_window,
+            hotkey: hotkey_receiver,
+            _hotkey: hotkey,
+        });
     });
 
     app.run()
@@ -198,6 +272,48 @@ fn upgrade(
     weak: &std::rc::Weak<RefCell<Option<Rc<LlamaFlyout>>>>,
 ) -> Option<Rc<LlamaFlyout>> {
     weak.upgrade().and_then(|slot| slot.borrow().clone())
+}
+
+/// Persists settings, rebuilds the server configuration, and restarts the
+/// managed server when it was healthy. Returns whether a restart happened.
+fn apply_settings(
+    state: &Arc<FlyoutState>,
+    overlay: &ChatOverlay,
+    settings: &Settings,
+) -> Result<bool, String> {
+    let root = settings_root();
+    if !settings.save(&root) {
+        return Err("Could not write settings.json".to_string());
+    }
+
+    let was_running = state.server.borrow().is_healthy();
+    let preset = write_preset_file(settings);
+    let config = server_config(settings, preset);
+
+    *state.settings.borrow_mut() = settings.clone();
+    {
+        let mut runtime = state.server.borrow_mut();
+        runtime.set_config(config);
+        // Re-resolve with the (possibly new) override so the restart uses the
+        // binary the runtime card reports.
+        let configured = settings.server_binary.trim();
+        let environment = std::env::var("LLAMA_BIN").ok();
+        if let Some(binary) = llama_backend::llama_install::resolve(
+            (!configured.is_empty()).then_some(configured),
+            environment.as_deref(),
+        ) {
+            runtime.set_binary(binary.path);
+        }
+        if was_running {
+            runtime.stop();
+            runtime
+                .spawn()
+                .map_err(|error| format!("could not restart the server: {error}"))?;
+        }
+    }
+
+    overlay.set_base_url(chat_url(settings.server_port, &settings.listen_address));
+    Ok(was_running)
 }
 
 /// Installs or locates llama.cpp on a worker thread, reporting every step.
@@ -228,15 +344,90 @@ fn spawn_provisioning(sender: Sender<StartupEvent>, settings: &Settings) {
     });
 }
 
-/// Drains startup and download events on the GTK main loop.
-fn spawn_ui_pump(
+/// Everything the periodic UI loop owns. Grouped so the closure can be
+/// destructured without a long parameter list.
+struct UiPump {
     receiver: Receiver<StartupEvent>,
     sender: Sender<StartupEvent>,
     flyout: Rc<LlamaFlyout>,
     state: Arc<FlyoutState>,
     cpp_version: Rc<RefCell<Option<String>>>,
-) {
+    app: Application,
+    settings: Settings,
+    tray: Receiver<TrayAction>,
+    running: Arc<AtomicBool>,
+    /// Dropping the handle stops the tray service; keep it for the app's life.
+    _tray: Option<ksni::blocking::Handle<crate::tray::LlamaTray>>,
+    overlay: Rc<ChatOverlay>,
+    settings_window: Rc<SettingsWindow>,
+    hotkey: Receiver<HotkeyEvent>,
+    /// Dropping the handle closes the portal session and unbinds the hotkey.
+    _hotkey: Option<GlobalHotkey>,
+}
+
+/// Drains startup, download, tray, and hotkey events on the GTK main loop.
+fn spawn_ui_pump(pump: UiPump) {
+    let UiPump {
+        receiver,
+        sender,
+        flyout,
+        state,
+        cpp_version,
+        app,
+        settings,
+        tray,
+        running,
+        _tray,
+        overlay,
+        settings_window,
+        hotkey,
+        _hotkey,
+    } = pump;
+
     glib::timeout_add_local(Duration::from_millis(100), move || {
+        while let Ok(event) = hotkey.try_recv() {
+            match event {
+                HotkeyEvent::ToggleOverlay => {
+                    overlay.toggle(state.loaded_model_id().as_deref());
+                }
+            }
+        }
+
+        while let Ok(action) = tray.try_recv() {
+            match action {
+                TrayAction::Toggle => {
+                    settings_window.hide();
+                    flyout.toggle();
+                }
+                TrayAction::Chat => {
+                    flyout.hide();
+                    overlay.summon(state.loaded_model_id().as_deref());
+                }
+                TrayAction::Settings => {
+                    flyout.hide();
+                    settings_window.present();
+                }
+                TrayAction::ToggleServer => {
+                    if running.load(Ordering::Relaxed) {
+                        state.server.borrow_mut().stop();
+                        running.store(false, Ordering::Relaxed);
+                        flyout.update_status("stopped", cpp_version.borrow().as_deref());
+                        flyout.set_empty_text("The llama server is stopped");
+                        flyout.set_browse_status(true, "The llama server is stopped");
+                    } else {
+                        flyout.update_status("starting", cpp_version.borrow().as_deref());
+                        flyout.set_empty_text("Starting the llama server…");
+                        flyout.set_browse_status(true, "Starting the llama server…");
+                        spawn_provisioning(sender.clone(), &settings);
+                    }
+                }
+                TrayAction::Quit => {
+                    state.server.borrow_mut().stop();
+                    app.quit();
+                }
+            }
+        }
+
         while let Ok(event) = receiver.try_recv() {
             match event {
                 StartupEvent::Log(line) => {
@@ -265,6 +456,7 @@ fn spawn_ui_pump(
 
                     state.server.borrow_mut().set_binary(binary.path.clone());
                     if let Err(error) = state.server.borrow_mut().spawn() {
+                        running.store(false, Ordering::Relaxed);
                         flyout.update_status("error", version.as_deref());
                         flyout.set_browse_status(true, &format!("failed to start llama: {error}"));
                         continue;
@@ -272,6 +464,7 @@ fn spawn_ui_pump(
                     spawn_health_probe(sender.clone(), state.server.borrow().config().clone());
                 }
                 StartupEvent::Failed(error) => {
+                    running.store(false, Ordering::Relaxed);
                     flyout.update_status("error", None);
                     flyout.set_empty_text(
                         "Couldn't install the llama server — relaunch it with the button below",
@@ -279,6 +472,7 @@ fn spawn_ui_pump(
                     flyout.set_browse_status(true, &error);
                 }
                 StartupEvent::Healthy => {
+                    running.store(true, Ordering::Relaxed);
                     flyout.set_browse_status(false, "");
                     flyout.update_status("running", cpp_version.borrow().as_deref());
                     match state.sync_installed() {
@@ -296,6 +490,7 @@ fn spawn_ui_pump(
                     }
                 }
                 StartupEvent::Unhealthy(detail) => {
+                    running.store(false, Ordering::Relaxed);
                     flyout.update_status("error", None);
                     flyout.set_empty_text(
                         "The llama server isn't running — relaunch it with the button below",
@@ -392,7 +587,10 @@ pub fn write_preset_file(settings: &Settings) -> Option<std::path::PathBuf> {
 }
 
 /// Builds the managed server configuration from the user settings.
-fn server_config(settings: &Settings, preset_file: Option<std::path::PathBuf>) -> LlamaServerConfig {
+pub(crate) fn server_config(
+    settings: &Settings,
+    preset_file: Option<std::path::PathBuf>,
+) -> LlamaServerConfig {
     let host = if settings.listen_address.trim().is_empty() {
         "127.0.0.1".to_string()
     } else {

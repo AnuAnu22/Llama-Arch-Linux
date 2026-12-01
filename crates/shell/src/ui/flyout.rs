@@ -1,11 +1,24 @@
 //! Native GTK4 tray flyout mirroring the Windows `MainWindow`: brand header,
 //! models card (installed rows / browse families / details), Hub search, footer.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use gtk4::gio;
+use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{Align, Box, Button, DrawingArea, Image, Label, Orientation, ScrolledWindow, SearchEntry, Spinner, ApplicationWindow};
+
+/// How long a freshly shown flyout must stay focused before a deactivation
+/// counts as "the user clicked away". Mirrors the Windows app's post-show
+/// grace, which swallows the focus-reclaim deactivation that follows a show.
+const DEACTIVATE_GRACE: Duration = Duration::from_millis(250);
+
+/// How long after a click-away dismissal a tray click is treated as the same
+/// gesture (the click that closed the flyout must not immediately reopen it).
+const DEACTIVATE_HIDE_GRACE: Duration = Duration::from_millis(300);
 
 use llama_catalog::ModelFamily;
 use llama_huggingface::HubSearchResult;
@@ -68,6 +81,12 @@ pub struct LlamaFlyout {
     pub details_body: Box,
     pub details_back: Button,
     pub server_link: Button,
+    /// When the window last became active; `None` means it has not yet been
+    /// focused since the last show, so a deactivation must not hide it.
+    pub activation: Rc<Cell<Option<Instant>>>,
+    /// When a click outside last dismissed the flyout; the tray toggle uses
+    /// this to avoid reopening the panel from the very click that closed it.
+    pub last_deactivate_hide: Rc<Cell<Option<Instant>>>,
     pub settings_handler: CommandHandler,
     pub quit_handler: QuitHandler,
     pub chat_handler: ChatHandler,
@@ -95,6 +114,9 @@ impl LlamaFlyout {
         window.set_resizable(false);
         window.set_default_size(FLUTTER_WIDTH, FLUTTER_HEIGHT);
         window.add_css_class("llama-flyout");
+        // Pin the flyout to the bottom-right corner above the panel where the
+        // session supports layer-shell; otherwise the compositor places it.
+        crate::ui::layer_shell::anchor_bottom_right(window.upcast_ref());
 
         let logo_key = assets::brand_logo_key(assets::dark_theme());
         let logo_image = Image::from_pixbuf(assets::pixbuf(logo_key).as_ref());
@@ -103,10 +125,14 @@ impl LlamaFlyout {
         let logo_button = Button::new();
         logo_button.set_child(Some(&logo_image));
         logo_button.set_tooltip_text(Some("Open llama.app"));
-        let logo_escape = escape_handler.clone();
+        let logo_window = window.clone();
         logo_button.connect_clicked(move |_| {
-            let callback: &dyn Fn() = &*logo_escape;
-            callback();
+            // The Windows app hides the flyout and opens llama.app.
+            logo_window.set_visible(false);
+            let _ = gio::AppInfo::launch_default_for_uri(
+                "https://llama.app",
+                None::<&gio::AppLaunchContext>,
+            );
         });
 
         let settings_button = Button::new();
@@ -114,7 +140,10 @@ impl LlamaFlyout {
         settings_button.set_tooltip_text(Some("Settings"));
         settings_button.add_css_class("llama-icon-button");
         let settings_command = settings_handler.clone();
+        let settings_window = window.clone();
         settings_button.connect_clicked(move |_| {
+            // Hide first so the settings dialog isn't drawn behind the flyout.
+            settings_window.set_visible(false);
             let callback: &dyn Fn(&FlyoutCommand) = &*settings_command;
             callback(&FlyoutCommand::OpenSettings);
         });
@@ -222,10 +251,66 @@ impl LlamaFlyout {
         details_host.set_visible(false);
         let back_page = models_page.clone();
         let back_details = details_host.clone();
+        let back_details_for_button = back_details.clone();
+        let back_page_for_button = back_page.clone();
         details_back.connect_clicked(move |_| {
-            back_details.set_visible(false);
-            back_page.set_visible(true);
+            back_details_for_button.set_visible(false);
+            back_page_for_button.set_visible(true);
         });
+
+        // Esc steps back from the details page, then dismisses the flyout —
+        // the exact convention documented in MainWindow.EscapeAccelerator.
+        let key_controller = gtk4::EventControllerKey::new();
+        {
+            let escape_window = window.clone();
+            let escape_details = back_details.clone();
+            let escape_models = back_page.clone();
+            let escape_command = escape_handler.clone();
+            key_controller.connect_key_pressed(move |_, key, _, _| {
+                if key != gtk4::gdk::Key::Escape {
+                    return glib::Propagation::Proceed;
+                }
+                if escape_details.is_visible() {
+                    escape_details.set_visible(false);
+                    escape_models.set_visible(true);
+                } else {
+                    escape_window.set_visible(false);
+                    let callback: &dyn Fn() = &*escape_command;
+                    callback();
+                }
+                glib::Propagation::Stop
+            });
+        }
+        window.add_controller(key_controller);
+
+        // The flyout is a tray panel: a close request (window manager close,
+        // or a layer-shell `closed` event) hides it instead of destroying it,
+        // so the tray can summon it again.
+        window.connect_close_request(|window| {
+            window.set_visible(false);
+            glib::Propagation::Stop
+        });
+
+        // Clicking anywhere outside the flyout dismisses it, like a Windows 11
+        // tray flyout. The activation timestamp is cleared on show so the
+        // focus-reclaim deactivation that can follow a show is ignored.
+        let activation: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
+        let last_deactivate_hide: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
+        {
+            let activation = activation.clone();
+            let last_deactivate_hide = last_deactivate_hide.clone();
+            window.connect_is_active_notify(move |window| {
+                if window.is_active() {
+                    activation.set(Some(Instant::now()));
+                } else if let Some(activated_at) = activation.get() {
+                    if activated_at.elapsed() >= DEACTIVATE_GRACE {
+                        activation.set(None);
+                        last_deactivate_hide.set(Some(Instant::now()));
+                        window.set_visible(false);
+                    }
+                }
+            });
+        }
 
         let card_content = Box::new(Orientation::Vertical, 0);
         card_content.append(&models_page);
@@ -355,6 +440,8 @@ impl LlamaFlyout {
             details_body,
             details_back,
             server_link,
+            activation,
+            last_deactivate_hide,
             settings_handler,
             quit_handler,
             chat_handler,
@@ -370,11 +457,41 @@ impl LlamaFlyout {
     // ------------------------------------------------------------------
 
     pub fn present(&self) {
+        // A fresh show must be focused before a deactivation may hide it; this
+        // mirrors the Windows post-show grace against focus reclaim.
+        self.activation.set(None);
         self.window.present();
     }
 
     pub fn hide(&self) {
+        self.activation.set(None);
         self.window.set_visible(false);
+    }
+
+    /// Whether the flyout is currently on screen.
+    pub fn is_visible(&self) -> bool {
+        self.window.is_visible()
+    }
+
+    /// Tray left-click behaviour: showing a hidden flyout, hiding a visible
+    /// one. A click that *caused* the click-away dismissal is swallowed.
+    pub fn toggle(&self) {
+        if self.window.is_visible() {
+            self.hide();
+            return;
+        }
+        if self.was_just_hidden_by_deactivate() {
+            return;
+        }
+        self.present();
+    }
+
+    /// True when the flyout was dismissed by a click outside within the grace
+    /// window (see [`DEACTIVATE_HIDE_GRACE`]).
+    pub fn was_just_hidden_by_deactivate(&self) -> bool {
+        self.last_deactivate_hide
+            .get()
+            .is_some_and(|hidden_at| hidden_at.elapsed() < DEACTIVATE_HIDE_GRACE)
     }
 
     pub fn open_settings(&self) {

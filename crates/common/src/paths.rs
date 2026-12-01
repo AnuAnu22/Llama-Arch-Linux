@@ -36,14 +36,32 @@ pub fn models_dir() -> PathBuf {
     base.join("llama/models")
 }
 
-/// Configuration directory (`$XDG_CONFIG_HOME/llama`).
-pub fn config_dir() -> PathBuf {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
+/// The XDG configuration base (`$XDG_CONFIG_HOME`, default `~/.config`).
+pub fn config_home() -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .or_else(|| home_dir().map(|home| home.join(".config")))
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("llama")
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// The XDG data base (`$XDG_DATA_HOME`, default `~/.local/share`).
+pub fn data_home() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|home| home.join(".local/share")))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Configuration directory (`$XDG_CONFIG_HOME/llama`).
+pub fn config_dir() -> PathBuf {
+    config_home().join("llama")
+}
+
+/// Application data directory (`$XDG_DATA_HOME/llama`).
+pub fn data_dir() -> PathBuf {
+    data_home().join("llama")
 }
 
 /// Settings file path.
