@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 pub mod client;
 pub mod download;
 pub mod enrolled;
+pub mod llama_install;
 pub mod manager;
 pub mod models;
 pub mod presets;

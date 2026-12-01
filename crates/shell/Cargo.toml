@@ -9,4 +9,6 @@ gtk4 = { version = "0.11.5", features = ["v4_10"] }
 webkit6 = "0.6.1"
 llama-backend = { path = "../backend" }
 llama-common = { path = "../common" }
+llama-catalog = { path = "../catalog" }
+llama-huggingface = { path = "../huggingface" }
 serde_json = "1"

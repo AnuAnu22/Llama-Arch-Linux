@@ -1,0 +1,156 @@
+//! Fluent-like dark-theme stylesheet for the GTK4 shell surfaces.
+
+use gtk4::CssProvider;
+use gtk4::gdk::Display;
+
+/// The app palette in the default (dark) Fluent accent family.
+const DARK: &str = "
+@define-color llama-fg #FFFFFF;
+@define-color llama-fg-secondary rgba(255, 255, 255, 0.77);
+@define-color llama-fg-tertiary rgba(255, 255, 255, 0.53);
+@define-color llama-divider rgba(255, 255, 255, 0.08);
+@define-color llama-card rgba(255, 255, 255, 0.05);
+@define-color llama-card-stroke rgba(255, 255, 255, 0.08);
+@define-color llama-control rgba(255, 255, 255, 0.08);
+@define-color llama-subtle rgba(255, 255, 255, 0.06);
+@define-color llama-brand #FF8A3D;
+@define-color llama-success #3FB950;
+@define-color llama-amber #D29922;
+@define-color llama-danger #F85149;
+@define-color llama-muted #8B949E;
+@define-color llama-link #4C8DFF;
+
+window.llama-flyout {
+  background-color: #2D2D30;
+  color: @llama-fg;
+  border-radius: 8px;
+}
+
+.llama-heading {
+  font-size: 13px;
+  font-weight: bold;
+  color: @llama-fg-secondary;
+}
+
+.llama-body {
+  font-size: 12px;
+  color: @llama-fg-secondary;
+}
+
+.llama-caption {
+  font-size: 11px;
+  color: @llama-fg-tertiary;
+}
+
+.llama-chip {
+  font-size: 10px;
+  color: @llama-fg-secondary;
+  background-color: rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+  padding: 2px 4px;
+}
+
+.llama-card {
+  background-color: @llama-card;
+  border: 1px solid @llama-card-stroke;
+  border-radius: 8px;
+}
+
+.llama-section-title {
+  font-size: 13px;
+  font-weight: bold;
+  color: @llama-fg-secondary;
+}
+
+.llama-divider {
+  background-color: @llama-divider;
+  min-height: 1px;
+}
+
+.llama-dot {
+  border-radius: 50%;
+  background-color: @llama-muted;
+}
+
+.llama-dot-green {
+  background-color: @llama-success;
+}
+
+.llama-dot-amber {
+  background-color: @llama-amber;
+}
+
+.llama-dot-red {
+  background-color: @llama-danger;
+}
+
+.llama-dot-gray {
+  background-color: @llama-muted;
+}
+
+.llama-row {
+  background: transparent;
+  border-radius: 4px;
+  padding: 8px 6px;
+}
+
+.llama-row:hover {
+  background-color: @llama-subtle;
+}
+
+.llama-icon-button {
+  background: transparent;
+  border: none;
+  padding: 6px;
+  border-radius: 4px;
+  color: @llama-fg-secondary;
+}
+
+.llama-icon-button:hover {
+  background-color: @llama-subtle;
+}
+
+.llama-icon-button:disabled {
+  opacity: 0.4;
+}
+
+.llama-search {
+  font-size: 13px;
+  color: @llama-fg;
+  background-color: rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+
+.llama-detail-scroll {
+  background: transparent;
+}
+
+.llama-fallback {
+  color: @llama-fg;
+  font-size: 14px;
+}
+";
+
+/// Loads the Fluent-like stylesheet onto the display. Called once at app start.
+pub fn apply(display: &Display) {
+    let provider = CssProvider::new();
+    provider.load_from_data(DARK);
+    gtk4::style_context_add_provider_for_display(
+        display,
+        &provider,
+        gtk4::STYLE_PROVIDER_PRIORITY_USER,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stylesheet_is_not_empty() {
+        assert!(DARK.trim().len() > 100);
+        assert!(DARK.contains(".llama-card"));
+        assert!(DARK.contains("#FF8A3D"));
+    }
+}

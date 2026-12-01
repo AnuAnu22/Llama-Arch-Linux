@@ -26,6 +26,10 @@ Legend: ✅ implemented · 🟨 in progress · ⬜ pending · ➖ platform equiv
 | Clean stop / kill on drop | `backend::LlamaServerHandle` | ✅ |
 | Default port 9931 | `backend::DEFAULT_SERVER_PORT` | ✅ |
 | Adopt already-running server | `backend::LlamaServer::adopt` | ✅ |
+| Binary resolution (setting → `LLAMA_BIN` → supported PATH → managed) | `backend::llama_install::resolve` | ✅ |
+| Version floor (`b12765`, newer accepted, never downgraded) | `backend::llama_install::parse_build` | ✅ |
+| Install/repair via `llama.app/install.sh` (latest, floor-verified) | `backend::llama_install::ensure` | ✅ |
+| Non-blocking startup + install status in the flyout | `shell::app` | ✅ |
 | Loopback / specific / all-interfaces bind | `backend::LlamaServerConfig::health_host` | ✅ |
 | API key generation, persistence, loopback exemption | `common::server_auth` | ✅ |
 | Idle unload, models-max, KV cache type | `backend::LlamaServerConfig::full_args` | ✅ |
@@ -112,6 +116,15 @@ Legend: ✅ implemented · 🟨 in progress · ⬜ pending · ➖ platform equiv
 - GTK4 development files (`gtk4` 4.24.x).
 - WebKitGTK 6.0 development files: Arch package `webkitgtk-6.0`.
 - `libsoup-3.0`, `javascriptcoregtk-6.0` (pulled in by the above).
+- `curl` and `zstd` for the first-run llama.cpp install (the installer falls
+  back to downloading its own `unzstd` when `zstd` is absent).
+
+The app resolves an existing `llama` first and only runs
+`https://llama.app/install.sh` when the binary is missing or older than the
+`b12765` floor. The installer probes CUDA → ROCm → Vulkan → CPU and downloads
+the matching prebuilt binary into `~/.llama-app`, then installs it as
+`~/.local/bin/llama`. No compiler is required; unsupported hardware needs a
+manual `llama.cpp` build.
 
 Build and test:
 

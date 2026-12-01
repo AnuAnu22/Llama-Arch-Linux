@@ -1,5 +1,7 @@
 //! Hugging Face Hub client for the Linux port.
 
+pub mod quant;
+
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -251,8 +253,21 @@ impl HubClient {
 
     /// Anonymous Hub search, with the given limit.
     pub fn search_models(&self, query: &str, limit: usize) -> Result<Vec<HubSearchResult>, HubError> {
+        self.search_models_page(query, limit, 0)
+    }
+
+    /// Hub search with pagination: `skip` results are dropped server-side.
+    pub fn search_models_page(
+        &self,
+        query: &str,
+        limit: usize,
+        skip: usize,
+    ) -> Result<Vec<HubSearchResult>, HubError> {
         let base = self.base_url.trim_end_matches('/');
-        let url = format!("{base}/api/models?search={}&limit={limit}", percent_encode(query));
+        let url = format!(
+            "{base}/api/models?search={}&limit={limit}&skip={skip}",
+            percent_encode(query)
+        );
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(15))
             .timeout(Duration::from_secs(30))
@@ -317,10 +332,33 @@ impl HubClient {
             .collect())
     }
 
+    /// Lists a repo's GGUF files with their blob sizes (`?blobs=true`).
+    pub fn list_repo_file_sizes(&self, repo: &str) -> Result<Vec<RepoFile>, HubError> {
+        let info = self.get_repo_info_with_blobs(repo, true)?;
+        Ok(info
+            .siblings
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|sibling| sibling.rfilename.to_ascii_lowercase().ends_with(".gguf"))
+            .map(|sibling| RepoFile {
+                path: sibling.rfilename,
+                size_bytes: sibling.size.unwrap_or(0),
+            })
+            .collect())
+    }
+
     /// Reads a repo's info (its siblings + sizes).
     pub fn get_repo_info(&self, repo: &str) -> Result<RepoInfo, HubError> {
+        self.get_repo_info_with_blobs(repo, false)
+    }
+
+    fn get_repo_info_with_blobs(&self, repo: &str, blobs: bool) -> Result<RepoInfo, HubError> {
         let base = self.base_url.trim_end_matches('/');
-        let url = format!("{base}/api/models/{repo}");
+        let url = if blobs {
+            format!("{base}/api/models/{repo}?blobs=true")
+        } else {
+            format!("{base}/api/models/{repo}")
+        };
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(15))
             .timeout(Duration::from_secs(30))
@@ -378,6 +416,22 @@ impl HubClient {
             name: user.name.unwrap_or_default(),
             avatar_url: user.avatar_url.unwrap_or_default(),
         }))
+    }
+}
+
+/// Formats a byte count with decimal units: whole KB/MB and one fractional
+/// digit at GB/TB (matches the catalogue's pre-formatted strings).
+pub fn format_size(bytes: u64) -> String {
+    if bytes >= 1_000_000_000_000 {
+        format!("{:.1} TB", bytes as f64 / 1_000_000_000_000.0)
+    } else if bytes >= 1_000_000_000 {
+        format!("{:.1} GB", bytes as f64 / 1_000_000_000.0)
+    } else if bytes >= 1_000_000 {
+        format!("{:.0} MB", bytes as f64 / 1_000_000.0)
+    } else if bytes >= 1_000 {
+        format!("{:.0} KB", bytes as f64 / 1_000.0)
+    } else {
+        format!("{bytes} B")
     }
 }
 

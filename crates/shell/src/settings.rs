@@ -64,6 +64,9 @@ pub struct Settings {
 
     /// Folders enrolled for model discovery.
     pub model_folders: Vec<String>,
+
+    /// Explicit llama binary path override (empty = auto-resolve).
+    pub server_binary: String,
 }
 
 impl Default for Settings {
@@ -90,6 +93,7 @@ impl Default for Settings {
             model_context_lengths: HashMap::new(),
             model_speculative_types: HashMap::new(),
             model_folders: Vec::new(),
+            server_binary: String::new(),
         }
     }
 }
@@ -146,6 +150,7 @@ impl Settings {
                             .collect()
                     })
                     .unwrap_or_default();
+                settings.server_binary = value["ServerBinary"].as_str().map(str::to_string).unwrap_or_default();
                 return settings;
             }
         }
@@ -173,6 +178,7 @@ impl Settings {
             "ModelContextLengths": self.model_context_lengths,
             "ModelSpeculativeTypes": self.model_speculative_types,
             "ModelFolders": self.model_folders,
+            "ServerBinary": self.server_binary,
         });
         std::fs::create_dir_all(root)
             .and_then(|_| {
