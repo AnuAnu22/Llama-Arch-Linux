@@ -98,6 +98,28 @@ window.llama-flyout {
   background-color: @llama-subtle;
 }
 
+.llama-fit {
+  font-size: 10px;
+  font-weight: bold;
+  padding: 1px 6px;
+  border-radius: 8px;
+}
+
+.llama-fit-yes {
+  color: #0d1b0d;
+  background-color: @llama-success;
+}
+
+.llama-fit-maybe {
+  color: #1d1500;
+  background-color: @llama-amber;
+}
+
+.llama-fit-no {
+  color: #ffffff;
+  background-color: @llama-danger;
+}
+
 .llama-icon-button {
   background: transparent;
   border: none;

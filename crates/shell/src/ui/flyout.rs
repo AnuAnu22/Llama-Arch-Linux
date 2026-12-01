@@ -44,6 +44,11 @@ type EscapeHandler = Rc<dyn Fn() + 'static>;
 type UnloadHandler = Rc<dyn Fn(&str) + 'static>;
 type DownloadHandler = Rc<dyn Fn(&str) + 'static>;
 type DetailsHandler = Rc<dyn Fn(&str) + 'static>;
+type RetryHandler = Rc<dyn Fn() + 'static>;
+type ImportHandler = Rc<dyn Fn(&str) + 'static>;
+type DeleteHandler = Rc<dyn Fn(&str) + 'static>;
+type OptionsHandler = Rc<dyn Fn(&str, Option<i64>, Option<String>) + 'static>;
+type HubQueryHandler = Rc<dyn Fn(&str, usize) + 'static>;
 
 pub struct LlamaFlyout {
     pub window: ApplicationWindow,
@@ -60,6 +65,8 @@ pub struct LlamaFlyout {
     pub models_page: Box,
     pub models_scrolled: ScrolledWindow,
     pub models_list: Box,
+    pub browse_button: Button,
+    pub import_button: Button,
     pub empty_label: Label,
     pub browse_status: Box,
     pub browse_status_ring: Spinner,
@@ -93,7 +100,15 @@ pub struct LlamaFlyout {
     pub unload_handler: UnloadHandler,
     pub download_handler: DownloadHandler,
     pub details_handler: DetailsHandler,
+    pub retry_handler: RetryHandler,
+    pub import_handler: ImportHandler,
+    pub delete_handler: DeleteHandler,
+    pub options_handler: OptionsHandler,
+    pub hub_query_handler: HubQueryHandler,
     pub escape_handler: EscapeHandler,
+    /// True while the models list shows catalog families instead of the
+    /// installed models.
+    pub showing_browse: Rc<Cell<bool>>,
 }
 
 impl LlamaFlyout {
@@ -106,6 +121,11 @@ impl LlamaFlyout {
         unload_handler: UnloadHandler,
         download_handler: DownloadHandler,
         details_handler: DetailsHandler,
+        retry_handler: RetryHandler,
+        import_handler: ImportHandler,
+        delete_handler: DeleteHandler,
+        options_handler: OptionsHandler,
+        hub_query_handler: HubQueryHandler,
         escape_handler: EscapeHandler,
     ) -> Self {
         let window = ApplicationWindow::builder().application(app).build();
@@ -202,8 +222,50 @@ impl LlamaFlyout {
             let callback: &dyn Fn(&str) = &*chat_command;
             callback("");
         });
+        let browse_button = Button::new();
+        browse_button.set_icon_name("view-grid-symbolic");
+        browse_button.set_tooltip_text(Some("Browse the model catalog"));
+        browse_button.add_css_class("llama-icon-button");
+
+        let import_button = Button::new();
+        import_button.set_icon_name("list-add-symbolic");
+        import_button.set_tooltip_text(Some("Import a model file"));
+        import_button.add_css_class("llama-icon-button");
+        {
+            let window = window.clone();
+            let handler = import_handler.clone();
+            import_button.connect_clicked(move |_| {
+                let dialog = gtk4::FileDialog::builder()
+                    .title("Import a GGUF model")
+                    .accept_label("Import")
+                    .build();
+                let filter = gtk4::FileFilter::new();
+                filter.set_name(Some("GGUF models (*.gguf)"));
+                filter.add_pattern("*.gguf");
+                filter.add_pattern("*.GGUF");
+                let filters = gio::ListStore::new::<gtk4::FileFilter>();
+                filters.append(&filter);
+                dialog.set_filters(Some(&filters));
+                let handler = handler.clone();
+                dialog.open(Some(&window), None::<&gio::Cancellable>, move |result| {
+                    match result {
+                        Ok(file) => {
+                            if let Some(path) = file.path() {
+                                let callback: &dyn Fn(&str) = &*handler;
+                                callback(&path.to_string_lossy());
+                            }
+                        }
+                        Err(error) if error.matches(gio::IOErrorEnum::Cancelled) => {}
+                        Err(error) => eprintln!("model import dialog failed: {error}"),
+                    }
+                });
+            });
+        }
+
         heading_row.append(&models_heading);
         heading_row.append(&server_link);
+        heading_row.append(&browse_button);
+        heading_row.append(&import_button);
         heading_row.set_margin_top(0);
         heading_row.set_margin_bottom(4);
 
@@ -404,7 +466,7 @@ impl LlamaFlyout {
 
         window.set_child(Some(&root));
 
-        Self {
+        let flyout = Self {
             window,
             state,
             root,
@@ -419,6 +481,8 @@ impl LlamaFlyout {
             models_page,
             models_scrolled,
             models_list,
+            browse_button,
+            import_button,
             empty_label,
             browse_status: status_panel,
             browse_status_ring,
@@ -448,8 +512,88 @@ impl LlamaFlyout {
             unload_handler,
             download_handler,
             details_handler,
+            retry_handler,
+            import_handler,
+            delete_handler,
+            options_handler,
+            hub_query_handler,
             escape_handler,
+            showing_browse: Rc::new(Cell::new(false)),
+        };
+
+        {
+            let handler = flyout.retry_handler.clone();
+            flyout.retry_catalog_button.connect_clicked(move |_| {
+                let callback: &dyn Fn() = &*handler;
+                callback();
+            });
         }
+        {
+            let panel = flyout.hub_results.clone();
+            let entry = flyout.hub_search.clone();
+            flyout.hub_close_button.connect_clicked(move |_| {
+                panel.set_visible(false);
+                entry.set_text("");
+            });
+        }
+
+        flyout
+    }
+
+    /// Wires the Browse/Installed toggle (needs the `Rc` for a weak self).
+    pub fn connect_browse(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.browse_button.connect_clicked(move |_| {
+            if let Some(flyout) = weak.upgrade() {
+                flyout.toggle_browse();
+            }
+        });
+    }
+
+    /// Wires the debounced Hub search box and load-more rows.
+    pub fn connect_hub_search(self: &Rc<Self>) {
+        let generation = Rc::new(Cell::new(0u64));
+        let handler = self.hub_query_handler.clone();
+        let entry = self.hub_search.clone();
+        let panel = self.hub_results.clone();
+        entry.clone().connect_search_changed(move |entry| {
+            let query = entry.text().trim().to_string();
+            let current = generation.get() + 1;
+            generation.set(current);
+            if query.is_empty() {
+                panel.set_visible(false);
+                return;
+            }
+            let generation = generation.clone();
+            let entry = entry.clone();
+            let handler = handler.clone();
+            glib::timeout_add_local_once(Duration::from_millis(300), move || {
+                if generation.get() != current {
+                    return;
+                }
+                let query = entry.text().trim().to_string();
+                if query.is_empty() {
+                    return;
+                }
+                let callback: &dyn Fn(&str, usize) = &*handler;
+                callback(&query, 0);
+            });
+        });
+    }
+
+    /// Shows the installed models again, or the catalog when the button is
+    /// pressed while already browsing.
+    pub fn toggle_browse(&self) {
+        if self.showing_browse.get() {
+            self.refresh_installed();
+            return;
+        }
+        let families = self.state.families.borrow().clone();
+        if families.is_empty() {
+            self.set_browse_status(true, "The model catalog is still loading…");
+            return;
+        }
+        self.show_browse(&families);
     }
 
     // ------------------------------------------------------------------
@@ -572,11 +716,29 @@ impl LlamaFlyout {
     pub fn set_browse_status(&self, visible: bool, text: &str) {
         self.browse_status.set_visible(visible);
         self.browse_status_text.set_text(text);
+        self.browse_status_ring.set_visible(visible);
+        if visible {
+            self.browse_status_ring.start();
+        } else {
+            self.browse_status_ring.stop();
+        }
+        self.retry_catalog_button.set_visible(false);
+    }
+
+    /// A catalog failure: stop the spinner and offer the retry button.
+    pub fn set_catalog_error(&self, text: &str) {
+        self.browse_status.set_visible(true);
+        self.browse_status_text.set_text(text);
+        self.browse_status_ring.stop();
+        self.browse_status_ring.set_visible(false);
+        self.retry_catalog_button.set_visible(true);
     }
 
     pub fn set_hub_results_visible(&self, visible: bool) {
         self.hub_results.set_visible(visible);
-        self.hub_status_ring.set_visible(!visible);
+        if visible {
+            self.hub_status_ring.set_visible(false);
+        }
     }
 
     pub fn set_hub_query(&self, query: &str) {
@@ -585,17 +747,64 @@ impl LlamaFlyout {
 
     pub fn set_hub_searching(&self, searching: bool, status_text: &str) {
         self.hub_status_ring.set_visible(searching);
-        self.hub_status_text.set_text(status_text);
-        if !searching {
-            self.hub_results.set_visible(false);
+        if searching {
+            self.hub_status_ring.start();
+            self.hub_results_list.set_visible(false);
+        } else {
+            self.hub_status_ring.stop();
         }
+        self.hub_status_text.set_text(status_text);
+        self.hub_results.set_visible(true);
     }
 
-    pub fn set_hub_results(&self, results: &[HubSearchResult]) {
+    /// Renders one page of Hub results. `has_more` appends the "Show more"
+    /// row, whose click fetches the next page at `results.len()`.
+    pub fn set_hub_results_page(
+        &self,
+        results: &[HubSearchResult],
+        query: &str,
+        has_more: bool,
+    ) {
         clear_box(&self.hub_results_list);
         for result in results {
             self.hub_results_list.append(&self.hub_row(result));
         }
+        if has_more {
+            self.hub_results_list
+                .append(&self.hub_load_more_row(query, results.len()));
+        }
+        self.hub_status_ring.set_visible(false);
+        self.hub_results.set_visible(true);
+        self.hub_results_list.set_visible(true);
+    }
+
+    /// Shows a Hub failure message instead of a result list.
+    pub fn set_hub_error(&self, text: &str) {
+        self.hub_status_ring.set_visible(false);
+        self.hub_status_text.set_text(text);
+        self.hub_results.set_visible(true);
+        self.hub_results_list.set_visible(false);
+    }
+
+    fn hub_load_more_row(&self, query: &str, skip: usize) -> Box {
+        let row = Box::new(Orientation::Horizontal, 8);
+        row.add_css_class("llama-row");
+        let label = Label::new(Some("Show more results"));
+        label.add_css_class("llama-body");
+        label.set_halign(Align::Start);
+        let button = Button::with_label("Show more");
+        let handler = self.hub_query_handler.clone();
+        let query = query.to_string();
+        button.connect_clicked(move |_| {
+            let callback: &dyn Fn(&str, usize) = &*handler;
+            callback(&query, skip);
+        });
+        row.append(&label);
+        let spacer = Box::new(Orientation::Horizontal, 0);
+        spacer.set_hexpand(true);
+        row.append(&spacer);
+        row.append(&button);
+        row
     }
 
     // ------------------------------------------------------------------
@@ -603,6 +812,8 @@ impl LlamaFlyout {
     // ------------------------------------------------------------------
 
     pub fn refresh_installed(&self) {
+        self.showing_browse.set(false);
+        self.browse_button.set_tooltip_text(Some("Browse the model catalog"));
         self.clear_list();
         let installed = self.state.installed.borrow().clone();
         let active = self.state.download_rows();
@@ -623,12 +834,17 @@ impl LlamaFlyout {
     }
 
     pub fn show_browse(&self, families: &[ModelFamily]) {
+        self.showing_browse.set(true);
+        self.browse_button
+            .set_tooltip_text(Some("Back to installed models"));
         self.clear_list();
         if families.is_empty() {
             self.models_list.append(&self.empty_label);
             return;
         }
-        for family in families {
+        // Only catalog-featured families get a browse row; catalog order is
+        // the display policy (matching RecommendedFiltering.FilterForDisplay).
+        for family in families.iter().filter(|family| family.featured) {
             self.models_list.append(&self.family_row(family));
         }
     }
@@ -717,6 +933,15 @@ impl LlamaFlyout {
         let spacer = Box::new(Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
 
+        let details = Button::from_icon_name("go-next-symbolic");
+        details.set_tooltip_text(Some("Details"));
+        let details_handler = self.details_handler.clone();
+        let details_model_id = model.id.clone();
+        details.connect_clicked(move |_| {
+            let callback: &dyn Fn(&str) = &*details_handler;
+            callback(&details_model_id);
+        });
+
         let chat = Button::from_icon_name("document-open-symbolic");
         chat.set_tooltip_text(Some("Chat"));
         let chat_handler = self.chat_handler.clone();
@@ -737,6 +962,7 @@ impl LlamaFlyout {
 
         row.append(&texts);
         row.append(&spacer);
+        row.append(&details);
         row.append(&chat);
         row.append(&unload);
         row
@@ -838,9 +1064,19 @@ impl LlamaFlyout {
         spinner.set_size_request(16, 16);
         spinner.start();
 
+        let cancel = Button::with_label("Cancel");
+        cancel.set_tooltip_text(Some("Cancel this download"));
+        let cancel_handler = self.unload_handler.clone();
+        let cancel_model_id = model_id.to_string();
+        cancel.connect_clicked(move |_| {
+            let callback: &dyn Fn(&str) = &*cancel_handler;
+            callback(&cancel_model_id);
+        });
+
         row.append(&texts);
         row.append(&spacer);
         row.append(&spinner);
+        row.append(&cancel);
         row
     }
 
@@ -868,21 +1104,90 @@ impl LlamaFlyout {
         subtitle.set_wrap(true);
         content.append(&subtitle);
 
-        let configured = self
-            .state
-            .settings
-            .borrow()
-            .model_context_lengths
-            .get(&model.id)
-            .copied();
-        let context_label = match configured {
-            Some(context) => format!("context: {context}"),
-            None => "context: default".to_string(),
+        let (configured_context, configured_spec) = {
+            let settings = self.state.settings.borrow();
+            (
+                settings.model_context_lengths.get(&model.id).copied(),
+                settings
+                    .model_speculative_types
+                    .get(&model.id)
+                    .cloned()
+                    .unwrap_or_default(),
+            )
         };
-        let context_label = Label::new(Some(&context_label));
-        context_label.add_css_class("llama-caption");
-        context_label.set_halign(Align::Start);
-        content.append(&context_label);
+
+        // Per-model overrides, persisted to settings and the preset INI.
+        let options = Box::new(Orientation::Vertical, 4);
+        let context_row = Box::new(Orientation::Horizontal, 8);
+        let context_heading = Label::new(Some("Context length"));
+        context_heading.add_css_class("llama-body");
+        context_heading.set_halign(Align::Start);
+        let context_entry = gtk4::Entry::new();
+        context_entry.set_placeholder_text(Some("default"));
+        context_entry.set_width_chars(10);
+        context_entry.set_tooltip_text(Some(
+            "Tokens of context for this model; empty uses the server default (4096).",
+        ));
+        if let Some(context) = configured_context {
+            context_entry.set_text(&context.to_string());
+        }
+        context_row.append(&context_heading);
+        context_row.append(&context_entry);
+        options.append(&context_row);
+
+        let spec_row = Box::new(Orientation::Horizontal, 8);
+        let spec_heading = Label::new(Some("Draft head"));
+        spec_heading.add_css_class("llama-body");
+        spec_heading.set_halign(Align::Start);
+        let spec_labels = ["Default", "draft-dspark", "draft-dflash", "draft-mtp"];
+        let spec_dropdown = gtk4::DropDown::from_strings(&spec_labels);
+        let selected = spec_labels
+            .iter()
+            .position(|label| label.eq_ignore_ascii_case(&configured_spec))
+            .unwrap_or(0);
+        spec_dropdown.set_selected(selected as u32);
+        spec_row.append(&spec_heading);
+        spec_row.append(&spec_dropdown);
+        options.append(&spec_row);
+
+        let options_message = Label::new(None);
+        options_message.add_css_class("llama-caption");
+        options_message.set_halign(Align::Start);
+        let save = Button::with_label("Save options");
+        let handler = self.options_handler.clone();
+        let save_model_id = model.id.clone();
+        let save_entry = context_entry.clone();
+        let save_dropdown = spec_dropdown.clone();
+        let save_message = options_message.clone();
+        save.connect_clicked(move |_| {
+            let text = save_entry.text().trim().to_string();
+            let context = if text.is_empty() {
+                None
+            } else {
+                match text.parse::<i64>() {
+                    Ok(value) if value > 0 => Some(value),
+                    _ => {
+                        save_message.set_text("Context must be a positive number of tokens.");
+                        return;
+                    }
+                }
+            };
+            let spec = save_dropdown.selected();
+            let speculative = if spec == 0 {
+                None
+            } else {
+                spec_labels
+                    .get(spec as usize)
+                    .map(|label| label.to_string())
+            };
+            let callback: &dyn Fn(&str, Option<i64>, Option<String>) = &*handler;
+            callback(&save_model_id, context, speculative);
+            save_message.set_text("Saved — applies the next time this model loads.");
+        });
+        options.append(&save);
+        options.append(&options_message);
+        options.set_margin_top(4);
+        content.append(&options);
 
         if !model.input_modalities.is_empty() {
             let modalities = Label::new(Some(&format!(
@@ -909,8 +1214,25 @@ impl LlamaFlyout {
             let callback: &dyn Fn(&str) = &*unload_handler;
             callback(&unload_model_id);
         });
+        let delete = Button::with_label("Delete model…");
+        delete.set_tooltip_text(Some("Deletes the cached model files"));
+        delete.add_css_class("destructive-action");
+        let delete_handler = self.delete_handler.clone();
+        let delete_model_id = model.id.clone();
+        let delete_armed = Rc::new(Cell::new(false));
+        let delete_armed_for_click = delete_armed.clone();
+        let delete_for_click = delete.clone();
+        delete.connect_clicked(move |_| {
+            if !delete_armed_for_click.replace(true) {
+                delete_for_click.set_label("Confirm delete");
+                return;
+            }
+            let callback: &dyn Fn(&str) = &*delete_handler;
+            callback(&delete_model_id);
+        });
         actions.append(&chat);
         actions.append(&unload);
+        actions.append(&delete);
         actions.set_margin_top(4);
         content.append(&actions);
         content
@@ -952,10 +1274,27 @@ impl LlamaFlyout {
                 let title = Label::new(Some(&crate::ui::format::friendly_quant(Some(&build.quant))));
                 title.add_css_class("llama-body");
                 title.set_halign(Align::Start);
-                let subtitle = Label::new(Some(&format!("{} · {}", build.quant, build.size)));
+                let verdict =
+                    self.state
+                        .fit_verdict(&size.params, &build.quant, build.size_bytes);
+                let badge = Label::new(Some(verdict.level.label()));
+                badge.add_css_class("llama-fit");
+                badge.add_css_class(verdict.level.css_class());
+                badge.set_tooltip_text(Some(&verdict.note));
+                let title_row = Box::new(Orientation::Horizontal, 6);
+                title_row.append(&title);
+                title_row.append(&badge);
+                title_row.set_halign(Align::Start);
+                let subtitle = Label::new(Some(&format!(
+                    "{} · {} · needs ≈ {}",
+                    build.quant,
+                    build.size,
+                    llama_backend::memory::format_bytes(verdict.required_bytes)
+                )));
                 subtitle.add_css_class("llama-caption");
                 subtitle.set_halign(Align::Start);
-                texts.append(&title);
+                subtitle.set_tooltip_text(Some(&verdict.note));
+                texts.append(&title_row);
                 texts.append(&subtitle);
                 let spacer = Box::new(Orientation::Horizontal, 0);
                 spacer.set_hexpand(true);

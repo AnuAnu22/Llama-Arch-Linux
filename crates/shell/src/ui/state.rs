@@ -9,6 +9,8 @@ use std::time::Duration;
 
 use llama_backend::LlamaServer;
 use llama_backend::LlamaServerConfig;
+use llama_backend::fit::{HardwareFitHeuristic, HardwareFitVerdict};
+use llama_backend::memory::{self, LlamaDevice};
 use llama_backend::presets::PresetConfig;
 use llama_backend::ServerStatus;
 
@@ -159,6 +161,10 @@ pub struct FlyoutState {
     pub installed: RefCell<Vec<InstalledModel>>,
     pub downloads: RefCell<HashMap<String, DownloadEntry>>,
     pub hub: RefCell<HubState>,
+    /// Compute devices from `llama --list-devices`, refreshed after startup.
+    pub devices: RefCell<Vec<LlamaDevice>>,
+    /// `(total, available)` physical memory from `/proc/meminfo`.
+    pub system_memory: RefCell<Option<(u64, u64)>>,
 }
 
 /// An in-flight download.
@@ -203,7 +209,32 @@ impl FlyoutState {
                 searching: false,
                 no_results: false,
             }),
+            devices: RefCell::new(Vec::new()),
+            system_memory: RefCell::new(memory::system_memory()),
         }
+    }
+
+    /// Re-probes the machine's compute devices (on a worker) and stores the
+    /// result for the fit badges.
+    pub fn refresh_devices(&self, binary: &std::path::Path) {
+        let probe = memory::probe_devices(binary);
+        if probe.succeeded {
+            *self.devices.borrow_mut() = probe.devices;
+        }
+        *self.system_memory.borrow_mut() = memory::system_memory();
+    }
+
+    /// The green/yellow/red "will this fit?" verdict for a catalog build.
+    pub fn fit_verdict(&self, params: &str, quant: &str, size_bytes: u64) -> HardwareFitVerdict {
+        let estimate = memory::ModelMemoryEstimator::estimate(
+            Some(params),
+            Some(quant),
+            size_bytes,
+            memory::DEFAULT_CONTEXT_SIZE,
+        );
+        let devices = self.devices.borrow();
+        let available = self.system_memory.borrow().map(|(_, available)| available);
+        HardwareFitHeuristic::verdict(estimate, &devices, available)
     }
 
     /// Reloads the installed list from the running server's `/models`.
@@ -226,6 +257,66 @@ impl FlyoutState {
         let config = self.server.borrow().config().clone();
         llama_backend::models::load_model(&config, model_id, None)?;
         self.sync_installed()
+    }
+
+    /// Reloads the list, asking the router to re-scan its models directory
+    /// (used after an import).
+    pub fn reload_installed(&self) -> Result<(), String> {
+        let config = self.server.borrow().config().clone();
+        let models = llama_backend::models::list_models(&config, true)?;
+        *self.installed.borrow_mut() = models.into_iter().map(InstalledModel::from).collect();
+        Ok(())
+    }
+
+    /// Deletes a cached model and its files through the server.
+    pub fn delete(&self, model_id: &str) -> Result<(), String> {
+        let config = self.server.borrow().config().clone();
+        llama_backend::models::delete_model(&config, model_id)?;
+        self.sync_installed()
+    }
+
+    /// Cancels an in-flight download and drops its row.
+    pub fn cancel_download(&self, model_id: &str) {
+        let mut downloads = self.downloads.borrow_mut();
+        if let Some(entry) = downloads.get_mut(model_id) {
+            entry.cancel_requested = true;
+            entry.handle.cancel();
+        }
+        downloads.remove(model_id);
+    }
+
+    /// Persists per-model context and speculative-decoding preferences and
+    /// rewrites the preset INI the next load reads.
+    pub fn set_model_options(
+        &self,
+        model_id: &str,
+        context: Option<i64>,
+        speculative: Option<String>,
+    ) -> Result<(), String> {
+        {
+            let mut settings = self.settings.borrow_mut();
+            match context {
+                Some(context) if context > 0 => {
+                    settings.model_context_lengths.insert(model_id.to_string(), context);
+                }
+                _ => {
+                    settings.model_context_lengths.remove(model_id);
+                }
+            }
+            let speculative = speculative.unwrap_or_default();
+            if speculative.trim().is_empty() {
+                settings.model_speculative_types.remove(model_id);
+            } else {
+                settings
+                    .model_speculative_types
+                    .insert(model_id.to_string(), speculative);
+            }
+            if !settings.save(&crate::app::settings_root()) {
+                return Err("could not write settings.json".to_string());
+            }
+        }
+        self.write_preset_file();
+        Ok(())
     }
 
     pub fn server_status(&self) -> ServerStatus {

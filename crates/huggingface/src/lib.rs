@@ -23,6 +23,25 @@ pub enum HubError {
     Network(#[from] ureq::Error),
 }
 
+impl HubError {
+    /// The numeric HTTP status when the Hub answered with a non-success code.
+    pub fn http_status(&self) -> Option<i32> {
+        match self {
+            Self::Search(detail) => detail
+                .strip_prefix("HTTP ")
+                .and_then(|rest| rest.split(|character: char| !character.is_ascii_digit()).next())
+                .and_then(|code| code.parse().ok()),
+            _ => None,
+        }
+    }
+
+    /// True when the failure was a transport problem rather than an HTTP
+    /// status the Hub returned.
+    pub fn is_network(&self) -> bool {
+        matches!(self, Self::Network(_))
+    }
+}
+
 /// A Hugging Face repository representing a single downloadable model build
 /// (one quant of one size of one model family).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -264,8 +283,11 @@ impl HubClient {
         skip: usize,
     ) -> Result<Vec<HubSearchResult>, HubError> {
         let base = self.base_url.trim_end_matches('/');
+        // filter=gguf restricts results to repositories that ship GGUF files
+        // (the only form the llama server can fetch); sort=downloads ranks the
+        // relevance-ordered results by popularity.
         let url = format!(
-            "{base}/api/models?search={}&limit={limit}&skip={skip}",
+            "{base}/api/models?search={}&filter=gguf&sort=downloads&direction=-1&limit={limit}&skip={skip}",
             percent_encode(query)
         );
         let agent = ureq::AgentBuilder::new()

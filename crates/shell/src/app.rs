@@ -9,10 +9,13 @@ use std::time::{Duration, Instant};
 
 use gtk4::gio::prelude::*;
 use gtk4::glib;
+use gtk4::prelude::*;
 use gtk4::Application;
 use llama_backend::LlamaServerConfig;
 use llama_backend::presets::PresetConfig;
+use llama_catalog::ModelFamily;
 use llama_common::server_auth;
+use llama_huggingface::HubSearchResult;
 
 use crate::hotkey::{GlobalHotkey, HotkeyEvent};
 use crate::settings::Settings;
@@ -43,6 +46,19 @@ enum StartupEvent {
     Healthy,
     /// The server never became healthy.
     Unhealthy(String),
+    /// The remote model catalog was fetched (or failed to fetch).
+    Catalog(Result<Vec<ModelFamily>, String>),
+    /// The compute devices the managed llama build reports.
+    Devices(Vec<llama_backend::memory::LlamaDevice>),
+    /// A Hub search page; `generation` discards stale responses.
+    Hub {
+        generation: u64,
+        query: String,
+        skip: usize,
+        result: Result<Vec<HubSearchResult>, llama_huggingface::HubError>,
+    },
+    /// A local model file was imported into the models directory.
+    ImportDone(Result<llama_backend::local_import::ImportResult, String>),
 }
 
 /// Run the GTK application: provision llama.cpp if needed, then host the
@@ -214,6 +230,85 @@ pub fn run() -> glib::ExitCode {
             })
         };
 
+        let retry_catalog = {
+            let sender = sender.clone();
+            let token = settings_for_activate.hugging_face_token.clone();
+            Rc::new(move || {
+                let token = (!token.trim().is_empty()).then_some(token.clone());
+                spawn_catalog(sender.clone(), token);
+            })
+        };
+
+        let import = {
+            let sender = sender.clone();
+            Rc::new(move |path: &str| {
+                let path = std::path::PathBuf::from(path);
+                let models_dir = llama_common::paths::models_dir();
+                let sender = sender.clone();
+                std::thread::spawn(move || {
+                    let result = llama_backend::local_import::import(&path, &models_dir);
+                    let _ = sender.send(StartupEvent::ImportDone(result));
+                });
+            })
+        };
+
+        let delete = {
+            let weak = Rc::downgrade(&slot);
+            let state = state.clone();
+            Rc::new(move |model_id: &str| match state.delete(model_id) {
+                Ok(()) => {
+                    if let Some(flyout) = upgrade(&weak) {
+                        flyout.hide_details();
+                        flyout.refresh_installed();
+                    }
+                }
+                Err(error) => eprintln!("delete {model_id} failed: {error}"),
+            })
+        };
+
+        let options = {
+            let state = state.clone();
+            Rc::new(move |model_id: &str, context: Option<i64>, speculative: Option<String>| {
+                if let Err(error) = state.set_model_options(model_id, context, speculative) {
+                    eprintln!("saving options for {model_id} failed: {error}");
+                }
+            })
+        };
+
+        let hub_generation = Rc::new(std::cell::Cell::new(0u64));
+        let hub_query = {
+            let weak = Rc::downgrade(&slot);
+            let sender = sender.clone();
+            let token = settings_for_activate.hugging_face_token.clone();
+            let generation = hub_generation.clone();
+            Rc::new(move |query: &str, skip: usize| {
+                let current = generation.get() + 1;
+                generation.set(current);
+                if let Some(flyout) = upgrade(&weak) {
+                    flyout.set_hub_searching(
+                        true,
+                        &format!("Searching Hugging Face for “{query}”…"),
+                    );
+                }
+                let query = query.to_string();
+                let token = (!token.trim().is_empty()).then_some(token.clone());
+                let sender = sender.clone();
+                std::thread::spawn(move || {
+                    let client = llama_huggingface::HubClient::new(
+                        llama_catalog::HUB_URL,
+                        token,
+                    );
+                    let result = client.search_models_page(&query, 30, skip);
+                    let _ = sender.send(StartupEvent::Hub {
+                        generation: current,
+                        query,
+                        skip,
+                        result,
+                    });
+                });
+            })
+        };
+
         let flyout = Rc::new(LlamaFlyout::new(
             app,
             state.clone(),
@@ -223,9 +318,16 @@ pub fn run() -> glib::ExitCode {
             unload,
             download,
             details,
+            retry_catalog,
+            import,
+            delete,
+            options,
+            hub_query,
             escape,
         ));
         *slot.borrow_mut() = Some(flyout.clone());
+        flyout.connect_browse();
+        flyout.connect_hub_search();
         flyout.present();
         flyout.update_status("starting", None);
         flyout.set_empty_text("Checking llama.cpp…");
@@ -246,6 +348,14 @@ pub fn run() -> glib::ExitCode {
         let (hotkey_sender, hotkey_receiver) = mpsc::channel();
         let hotkey: Option<GlobalHotkey> = crate::hotkey::start(hotkey_sender);
 
+        spawn_catalog(
+            sender.clone(),
+            (!settings_for_activate
+                .hugging_face_token
+                .trim()
+                .is_empty())
+            .then_some(settings_for_activate.hugging_face_token.clone()),
+        );
         spawn_provisioning(sender.clone(), &settings_for_activate);
         spawn_ui_pump(UiPump {
             receiver,
@@ -262,6 +372,7 @@ pub fn run() -> glib::ExitCode {
             settings_window,
             hotkey: hotkey_receiver,
             _hotkey: hotkey,
+            hub_generation,
         });
     });
 
@@ -363,6 +474,8 @@ struct UiPump {
     hotkey: Receiver<HotkeyEvent>,
     /// Dropping the handle closes the portal session and unbinds the hotkey.
     _hotkey: Option<GlobalHotkey>,
+    /// The latest Hub search generation; older responses are dropped.
+    hub_generation: Rc<std::cell::Cell<u64>>,
 }
 
 /// Drains startup, download, tray, and hotkey events on the GTK main loop.
@@ -382,6 +495,7 @@ fn spawn_ui_pump(pump: UiPump) {
         settings_window,
         hotkey,
         _hotkey,
+        hub_generation,
     } = pump;
 
     glib::timeout_add_local(Duration::from_millis(100), move || {
@@ -475,6 +589,8 @@ fn spawn_ui_pump(pump: UiPump) {
                     running.store(true, Ordering::Relaxed);
                     flyout.set_browse_status(false, "");
                     flyout.update_status("running", cpp_version.borrow().as_deref());
+                    let binary = state.server.borrow().config().binary.clone();
+                    spawn_device_probe(sender.clone(), binary);
                     match state.sync_installed() {
                         Ok(()) => {
                             if state.installed.borrow().is_empty() {
@@ -497,6 +613,106 @@ fn spawn_ui_pump(pump: UiPump) {
                     );
                     flyout.set_browse_status(true, &detail);
                 }
+                StartupEvent::Catalog(result) => match result {
+                    Ok(families) => {
+                        *state.families.borrow_mut() = families;
+                        flyout.set_browse_status(false, "");
+                        // With nothing installed, the catalog is the useful
+                        // first screen (the Windows app's empty state points
+                        // at the recommended models).
+                        if state.installed.borrow().is_empty()
+                            && !flyout.details_host.get_visible()
+                        {
+                            let families = state.families.borrow().clone();
+                            flyout.show_browse(&families);
+                        }
+                    }
+                    Err(error) => {
+                        flyout.set_catalog_error(&format!(
+                            "Couldn't load the model catalog: {error}"
+                        ));
+                    }
+                },
+                StartupEvent::Devices(devices) => {
+                    *state.devices.borrow_mut() = devices;
+                }
+                StartupEvent::Hub {
+                    generation,
+                    query,
+                    skip,
+                    result,
+                } => {
+                    if generation != hub_generation.get() {
+                        continue;
+                    }
+                    match result {
+                        Ok(page) => {
+                            let page_len = page.len();
+                            let mut hub = state.hub.borrow_mut();
+                            if skip == 0 {
+                                hub.results = page;
+                                hub.shown = 0;
+                            } else {
+                                hub.results.extend(page);
+                            }
+                            hub.query = query.clone();
+                            hub.shown = hub.results.len();
+                            hub.skip = hub.shown;
+                            hub.searching = false;
+                            hub.no_results = hub.results.is_empty();
+                            let all = hub.results.clone();
+                            let denominator = all.len();
+                            let status = if denominator == 0 {
+                                format!("No GGUF repos for “{query}”")
+                            } else {
+                                format!("{denominator} GGUF repos for “{query}”")
+                            };
+                            drop(hub);
+                            flyout.set_hub_results_page(&all, &query, page_len == 30);
+                            flyout.set_hub_searching(false, &status);
+                        }
+                        Err(error) => {
+                            let token_configured = !state
+                                .settings
+                                .borrow()
+                                .hugging_face_token
+                                .trim()
+                                .is_empty();
+                            let exception = if error.is_network() {
+                                Some("HttpRequestException")
+                            } else {
+                                None
+                            };
+                            let failure = llama_common::hub_search_failure::classify(
+                                error.http_status(),
+                                exception,
+                                token_configured,
+                            );
+                            let mut hub = state.hub.borrow_mut();
+                            hub.searching = false;
+                            hub.no_results = false;
+                            drop(hub);
+                            flyout.set_hub_error(&failure.text());
+                        }
+                    }
+                }
+                StartupEvent::ImportDone(result) => match result {
+                    Ok(imported) => {
+                        notify(&app, "Model imported", &imported.model_id);
+                        match state.reload_installed() {
+                            Ok(()) => flyout.refresh_installed(),
+                            Err(error) => {
+                                flyout.set_catalog_error(&format!(
+                                    "Import finished, but the model list failed: {error}"
+                                ));
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        notify(&app, "Model import failed", &error);
+                        flyout.set_catalog_error(&error);
+                    }
+                },
             }
         }
 
@@ -504,9 +720,38 @@ fn spawn_ui_pump(pump: UiPump) {
         if !retired.is_empty() {
             let _ = state.sync_installed();
             flyout.refresh_installed();
+            for model_id in &retired {
+                notify(&app, "Download complete", model_id);
+            }
         }
         glib::ControlFlow::Continue
     });
+}
+
+/// Fetches the remote catalog on a worker thread.
+fn spawn_catalog(sender: Sender<StartupEvent>, token: Option<String>) {
+    std::thread::spawn(move || {
+        let result = llama_catalog::fetch_families(token.as_deref()).map_err(|error| error.to_string());
+        let _ = sender.send(StartupEvent::Catalog(result));
+    });
+}
+
+/// Probes the managed llama build for its compute devices.
+fn spawn_device_probe(sender: Sender<StartupEvent>, binary: std::path::PathBuf) {
+    std::thread::spawn(move || {
+        let probe = llama_backend::memory::probe_devices(&binary);
+        if probe.succeeded {
+            let _ = sender.send(StartupEvent::Devices(probe.devices));
+        }
+    });
+}
+
+/// Sends a desktop notification through the application's notification id.
+fn notify(app: &Application, title: &str, body: &str) {
+    let notification = gtk4::gio::Notification::new(title);
+    notification.set_body(Some(body));
+    notification.set_icon(&gtk4::gio::ThemedIcon::new("llama"));
+    app.send_notification(Some("llama-download"), &notification);
 }
 
 fn spawn_health_probe(sender: Sender<StartupEvent>, config: llama_backend::LlamaServerConfig) {
@@ -625,6 +870,7 @@ pub(crate) fn server_config(
         cache_type_v: settings.cache_type_v.clone(),
         idle_unload_seconds: settings.idle_unload_seconds,
         max_loaded_models: settings.max_loaded_models,
+        models_dir: Some(llama_common::paths::models_dir()),
     }
 }
 

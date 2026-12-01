@@ -170,7 +170,7 @@ fn bind_shortcut(
     session: &str,
 ) -> Result<(), String> {
     let token = format!("llama_bind_{}", std::process::id());
-    let mut properties = glib::VariantDict::new(None);
+    let properties = glib::VariantDict::new(None);
     let description = glib::Variant::from("Open the Llama chat overlay");
     let preferred = glib::Variant::from(PREFERRED_TRIGGER);
     properties.insert_value("description", &description);
@@ -199,7 +199,7 @@ fn bind_shortcut(
 
 /// Builds the `a{sv}` options for CreateSession.
 fn session_options(handle_token: &str, session_token: &str) -> glib::Variant {
-    let mut options = glib::VariantDict::new(None);
+    let options = glib::VariantDict::new(None);
     let handle = glib::Variant::from(handle_token);
     let session = glib::Variant::from(session_token);
     options.insert_value("handle_token", &handle);

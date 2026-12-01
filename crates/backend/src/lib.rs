@@ -82,6 +82,9 @@ pub struct LlamaServerConfig {
     pub cache_type_v: String,
     pub idle_unload_seconds: i64,
     pub max_loaded_models: i64,
+    /// Directory the router scans for local model files (the "open with"
+    /// imports). `None` leaves the router's default in charge.
+    pub models_dir: Option<PathBuf>,
 }
 
 impl Default for LlamaServerConfig {
@@ -99,6 +102,7 @@ impl Default for LlamaServerConfig {
             cache_type_v: "f16".to_string(),
             idle_unload_seconds: 300,
             max_loaded_models: 0,
+            models_dir: None,
         }
     }
 }
@@ -134,6 +138,15 @@ impl LlamaServerConfig {
         args.push(self.host.clone());
         args.push("--port".to_string());
         args.push(self.port.to_string());
+        // Router mode uses the model's chat template through the Jinja engine;
+        // without this the WebUI cannot format modern chat templates.
+        args.push("--jinja".to_string());
+        if let Some(models_dir) = &self.models_dir {
+            // The router scans this directory on every GET /models, so an
+            // imported .gguf becomes loadable without a server restart.
+            args.push("--models-dir".to_string());
+            args.push(models_dir.to_string_lossy().into_owned());
+        }
         if llama_common::server_auth::requires_api_key(Some(&self.host)) {
             // The key travels via a per-user key file, never argv.
             args.push("--api-key-file".to_string());
@@ -164,10 +177,13 @@ impl LlamaServerConfig {
             args.push("--sleep-idle-seconds".to_string());
             args.push(self.idle_unload_seconds.to_string());
         }
-        if self.max_loaded_models > 0 {
-            args.push("--models-max".to_string());
-            args.push(self.max_loaded_models.to_string());
-        }
+        // Always emitted as a pair, like the Windows app: 0 means unlimited
+        // count, and the margin is the free-memory budget reserved for the OS
+        // and decoder children before a load.
+        args.push("--models-max".to_string());
+        args.push(self.max_loaded_models.max(0).to_string());
+        args.push("--models-memory-margin".to_string());
+        args.push("1024".to_string());
         args.extend(self.custom_args.iter().cloned());
         args
     }
