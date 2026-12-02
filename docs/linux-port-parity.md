@@ -34,7 +34,7 @@ Legend: ✅ implemented · 🟨 in progress · ⬜ pending · ➖ platform equiv
 | API key generation, persistence, loopback exemption | `common::server_auth` | ✅ |
 | Idle unload, models-max, KV cache type | `backend::LlamaServerConfig::full_args` | ✅ |
 | Custom serve-argument policy + passthrough | `common::serve_args` + `full_args` | ✅ |
-| Model presets INI + per-model overrides | `backend::presets` | ⬜ |
+| Model presets INI + per-model overrides | `backend::presets` | ✅ |
 | Draft-head detection / speculative decoding | `common::draft_heads` + `--spec-type` | ✅ |
 | Restart on settings change | `backend::LlamaServer::restart` | ✅ |
 | Failure tails, status derivation, PID file | `backend::LlamaServer` | ✅ |
