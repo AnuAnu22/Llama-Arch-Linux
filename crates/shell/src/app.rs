@@ -23,7 +23,9 @@ use crate::tray::TrayAction;
 use crate::ui::flyout::{FlyoutCommand, LlamaFlyout};
 use crate::ui::settings_window::SettingsWindow;
 use crate::ui::state::FlyoutState;
+use crate::handoff;
 use crate::window::ChatOverlay;
+use llama_common::instance_handoff::{HandoffKind, HandoffRequest};
 
 /// Default chat surface URL served by the managed llama server.
 pub const DEFAULT_CHAT_URL: &str = "http://127.0.0.1:9931/";
@@ -57,15 +59,30 @@ enum StartupEvent {
         skip: usize,
         result: Result<Vec<HubSearchResult>, llama_huggingface::HubError>,
     },
-    /// A local model file was imported into the models directory.
-    ImportDone(Result<llama_backend::local_import::ImportResult, String>),
+    /// A newer app release exists on GitHub; the tag is surfaced to the user.
+    Update { tag: String },
+    /// A deep-link install resolved to a concrete build; start that download.
+    InstallPicked { model_id: String },
+    /// A deep-link install failed; the text is surfaced to the user.
+    InstallFailed(String),
 }
 
 /// Run the GTK application: provision llama.cpp if needed, then host the
 /// managed server in a WebKitGTK overlay. All slow work runs off the GTK
 /// thread so the flyout appears immediately.
 pub fn run() -> glib::ExitCode {
-    dispatch_startup_deep_links();
+    // A live handoff listener means an instance is already running: this is
+    // the second instance. Write the activation's request into the pending
+    // slot so the primary picks it up, then leave.
+    if handoff::listener_alive() {
+        let request = handoff::request_from_args();
+        let _ = llama_common::instance_handoff::submit(&request);
+        return glib::ExitCode::SUCCESS;
+    }
+
+    // First instance: own the handoff listener and consume activations.
+    let (handoff_sender, _handoff_receiver) = mpsc::channel::<HandoffRequest>();
+    handoff::start_listener(handoff_sender);
     // Launcher entry + llama:// association + hicolor icon. Best effort, and
     // needed before the GlobalShortcuts portal can identify the app.
     let _ = crate::desktop_entry::install();
@@ -100,8 +117,12 @@ pub fn run() -> glib::ExitCode {
         // (through a Weak, so there is no cycle).
         let slot: Rc<RefCell<Option<Rc<LlamaFlyout>>>> = Rc::new(RefCell::new(None));
         let cpp_version: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+        let pending_model_path: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
 
         let (sender, receiver) = mpsc::channel();
+        let (handoff_sender, handoff_receiver) = mpsc::channel::<HandoffRequest>();
+        let handoff_slot: Rc<Receiver<HandoffRequest>> = Rc::new(handoff_receiver);
+        handoff::start_listener(handoff_sender);
 
         // The chat overlay is created (and prewarmed) before anything can
         // summon it, mirroring the Windows `_overlay = new OverlayWindow()`.
@@ -203,6 +224,15 @@ pub fn run() -> glib::ExitCode {
             })
         };
 
+        let load = {
+            let weak = Rc::downgrade(&slot);
+            Rc::new(move |model_id: &str| {
+                if let Some(flyout) = upgrade(&weak) {
+                    flyout.load_action(model_id);
+                }
+            })
+        };
+
         let download = {
             let weak = Rc::downgrade(&slot);
             Rc::new(move |model_id: &str| {
@@ -236,19 +266,6 @@ pub fn run() -> glib::ExitCode {
             Rc::new(move || {
                 let token = (!token.trim().is_empty()).then_some(token.clone());
                 spawn_catalog(sender.clone(), token);
-            })
-        };
-
-        let import = {
-            let sender = sender.clone();
-            Rc::new(move |path: &str| {
-                let path = std::path::PathBuf::from(path);
-                let models_dir = llama_common::paths::models_dir();
-                let sender = sender.clone();
-                std::thread::spawn(move || {
-                    let result = llama_backend::local_import::import(&path, &models_dir);
-                    let _ = sender.send(StartupEvent::ImportDone(result));
-                });
             })
         };
 
@@ -316,17 +333,16 @@ pub fn run() -> glib::ExitCode {
             quit,
             chat,
             unload,
+            load,
             download,
             details,
             retry_catalog,
-            import,
             delete,
             options,
             hub_query,
             escape,
         ));
         *slot.borrow_mut() = Some(flyout.clone());
-        flyout.connect_browse();
         flyout.connect_hub_search();
         flyout.present();
         flyout.update_status("starting", None);
@@ -347,6 +363,23 @@ pub fn run() -> glib::ExitCode {
         // pump as tray actions.
         let (hotkey_sender, hotkey_receiver) = mpsc::channel();
         let hotkey: Option<GlobalHotkey> = crate::hotkey::start(hotkey_sender);
+
+        // Best-effort app-update check: surfaces a newer GitHub release.
+        let update_sender = sender.clone();
+        std::thread::spawn(move || {
+            let current = llama_common::update_checker::Version::parse(&env!("CARGO_PKG_VERSION"))
+                .unwrap_or(llama_common::update_checker::Version {
+                    major: 0,
+                    minor: 0,
+                    build: 0,
+                    revision: 0,
+                });
+            if let Some(update) = llama_common::update_checker::get_latest_update(current) {
+                let _ = update_sender.send(StartupEvent::Update {
+                    tag: update.tag.clone(),
+                });
+            }
+        });
 
         spawn_catalog(
             sender.clone(),
@@ -373,10 +406,47 @@ pub fn run() -> glib::ExitCode {
             hotkey: hotkey_receiver,
             _hotkey: hotkey,
             hub_generation,
+            handoff: handoff_slot,
+            pending_model_path,
         });
     });
 
     app.run()
+}
+
+
+/// Imports a handed-over model file into the managed models dir, refreshes
+/// the model list, loads it, and opens the chat overlay on it.
+fn run_model_handoff(
+    state: &Arc<FlyoutState>,
+    overlay: &ChatOverlay,
+    app: &gtk4::Application,
+    path: &str,
+) -> bool {
+    let models_dir = llama_common::paths::models_dir();
+    let source = std::path::PathBuf::from(path);
+    let result = llama_backend::local_import::import(&source, &models_dir);
+    let Ok(imported) = result else {
+        notify(app, "Couldn't open the model file", &result.unwrap_err());
+        return false;
+    };
+    if imported.replaced_existing {
+        notify(
+            app,
+            "Model imported",
+            &format!("The model file was already present at {}", imported.model_id),
+        );
+    }
+    if let Err(error) = state.reload_installed() {
+        notify(app, "Couldn't refresh the model list", &error);
+        return false;
+    }
+    if let Err(error) = state.load(&imported.model_id) {
+        notify(app, "Couldn't load the model", &error);
+        return false;
+    }
+    overlay.summon(Some(&imported.model_id));
+    true
 }
 
 fn upgrade(
@@ -476,6 +546,10 @@ struct UiPump {
     _hotkey: Option<GlobalHotkey>,
     /// The latest Hub search generation; older responses are dropped.
     hub_generation: Rc<std::cell::Cell<u64>>,
+    /// Incoming second-instance handoffs (deep links, Open With, installs).
+    handoff: Rc<Receiver<HandoffRequest>>,
+    /// A model file handed over while the server was still starting.
+    pending_model_path: Rc<RefCell<Option<String>>>,
 }
 
 /// Drains startup, download, tray, and hotkey events on the GTK main loop.
@@ -496,6 +570,8 @@ fn spawn_ui_pump(pump: UiPump) {
         hotkey,
         _hotkey,
         hub_generation,
+        handoff,
+        pending_model_path,
     } = pump;
 
     glib::timeout_add_local(Duration::from_millis(100), move || {
@@ -539,6 +615,91 @@ fn spawn_ui_pump(pump: UiPump) {
                     state.server.borrow_mut().stop();
                     app.quit();
                 }
+            }
+        }
+
+        while let Ok(request) = handoff.try_recv() {
+            match request.kind {
+                HandoffKind::Text => {
+                    let text = request.text.clone().unwrap_or_default();
+                    let model_id = state.loaded_model_id().unwrap_or_default();
+                    let overlay_ref = overlay.clone();
+                    let text_ref = text.clone();
+                    let id_ref = model_id.clone();
+                    overlay_ref.summon_with_prompt(Some(id_ref.as_str()), &text_ref);
+                }
+                HandoffKind::ModelPath => {
+                    let path = request.model_path.clone().unwrap_or_default();
+                    let path_ref = path.clone();
+                    if state.server.borrow().is_healthy() {
+                        run_model_handoff(&state, &overlay, &app, &path_ref);
+                    } else {
+                        pending_model_path.borrow_mut().replace(path);
+                    }
+                }
+                HandoffKind::ModelId => {
+                    let model_id = request.model_id.clone().unwrap_or_default();
+                    let known = state.installed.borrow().iter().any(|m| m.id == model_id);
+                    if known {
+                        if let Err(error) = state.load(&model_id) {
+                            eprintln!("handoff: load {model_id} failed: {error}");
+                        }
+                        overlay.summon(Some(&model_id));
+                    } else {
+                        notify(
+                            &app,
+                            "Model not found",
+                            &format!(
+                                "The model '{model_id}' isn't available on this server yet - open the flyout and pick one."
+                            ),
+                        );
+                    }
+                }
+                HandoffKind::Install => {
+                    let repo = request.repo.clone().unwrap_or_default();
+                    let quant = request.quant.clone();
+                    let token = (!state.settings.borrow().hugging_face_token.trim().is_empty())
+                        .then(|| state.settings.borrow().hugging_face_token.clone());
+                    let vram = {
+                        let devices = state.devices.borrow();
+                        llama_backend::memory::sum_free_vram(&devices)
+                    };
+                    let ram = llama_backend::fit::MemoryFit::ram_budget(
+                        state.system_memory.borrow().map(|(_, available)| available),
+                    )
+                    .unwrap_or(0);
+                    let sender_ref = sender.clone();
+                    let repo_ref = repo.clone();
+                    let quant_ref = quant.clone();
+                    let token_ref = token.clone();
+                    let vram_ref = vram;
+                    let ram_ref = ram;
+                    std::thread::spawn(move || {
+                        let client = llama_huggingface::HubClient::new(llama_catalog::HUB_URL, token_ref);
+                        let files = client.list_repo_files(&repo_ref, None);
+                        let Ok(files) = files else {
+                            let _ = sender_ref.send(StartupEvent::InstallFailed(format!(
+                                "Couldn't list {repo_ref}: the Hugging Face request failed"
+                            )));
+                            return;
+                        };
+                        let builds = llama_huggingface::quant::builds_for(&repo_ref, &files);
+                        let Some(build) = llama_huggingface::quant::select_quant(
+                            &builds,
+                            vram_ref + ram_ref,
+                            quant_ref.as_deref(),
+                        ) else {
+                            let _ = sender_ref.send(StartupEvent::InstallFailed(format!(
+                                "{repo_ref} has no downloadable GGUF quants"
+                            )));
+                            return;
+                        };
+                        let model_id = format!("{}:{}", repo_ref, build.quant);
+                        let _ = sender_ref.send(StartupEvent::InstallPicked { model_id });
+                    });
+                }
+                HandoffKind::None => {}
+                HandoffKind::Image => {}
             }
         }
 
@@ -604,6 +765,10 @@ fn spawn_ui_pump(pump: UiPump) {
                             flyout.set_browse_status(true, &format!("model list failed: {error}"))
                         }
                     }
+                    if let Some(path) = pending_model_path.borrow().clone() {
+                        pending_model_path.borrow_mut().take();
+                        run_model_handoff(&state, &overlay, &app, &path);
+                    }
                 }
                 StartupEvent::Unhealthy(detail) => {
                     running.store(false, Ordering::Relaxed);
@@ -617,14 +782,11 @@ fn spawn_ui_pump(pump: UiPump) {
                     Ok(families) => {
                         *state.families.borrow_mut() = families;
                         flyout.set_browse_status(false, "");
-                        // With nothing installed, the catalog is the useful
-                        // first screen (the Windows app's empty state points
-                        // at the recommended models).
-                        if state.installed.borrow().is_empty()
-                            && !flyout.details_host.get_visible()
-                        {
-                            let families = state.families.borrow().clone();
-                            flyout.show_browse(&families);
+                        // The list is continuous: installed models followed by
+                        // the catalog tail, so a catalog arrival only needs a
+                        // refresh (the details page, when open, stays put).
+                        if !flyout.details_host.get_visible() {
+                            flyout.refresh_installed();
                         }
                     }
                     Err(error) => {
@@ -635,6 +797,15 @@ fn spawn_ui_pump(pump: UiPump) {
                 },
                 StartupEvent::Devices(devices) => {
                     *state.devices.borrow_mut() = devices;
+                }
+                StartupEvent::Update { tag } => {
+                    notify(&app, "Llama update available", &format!("Version {tag} is out - see the release notes."));
+                }
+                StartupEvent::InstallPicked { model_id } => {
+                    state.start_download(model_id, None);
+                }
+                StartupEvent::InstallFailed(detail) => {
+                    notify(&app, "Couldn't install model", &detail);
                 }
                 StartupEvent::Hub {
                     generation,
@@ -696,23 +867,6 @@ fn spawn_ui_pump(pump: UiPump) {
                         }
                     }
                 }
-                StartupEvent::ImportDone(result) => match result {
-                    Ok(imported) => {
-                        notify(&app, "Model imported", &imported.model_id);
-                        match state.reload_installed() {
-                            Ok(()) => flyout.refresh_installed(),
-                            Err(error) => {
-                                flyout.set_catalog_error(&format!(
-                                    "Import finished, but the model list failed: {error}"
-                                ));
-                            }
-                        }
-                    }
-                    Err(error) => {
-                        notify(&app, "Model import failed", &error);
-                        flyout.set_catalog_error(&error);
-                    }
-                },
             }
         }
 
@@ -780,30 +934,6 @@ pub fn chat_url(port: u16, listen_address: &str) -> String {
 /// The per-user data root for settings (XDG config dir based).
 pub fn settings_root() -> std::path::PathBuf {
     llama_common::paths::config_dir()
-}
-
-/// Scans the process argument list for `llama://` deep links (the desktop
-/// entry / single-instance launch path) and resolves each into an action.
-pub fn dispatch_startup_deep_links() {
-    for arg in std::env::args().skip(1) {
-        if !arg.starts_with("llama://") {
-            continue;
-        }
-        let request = llama_common::deep_link::parse(Some(&arg));
-        let action = crate::deep_link::resolve(&request);
-        match action {
-            crate::deep_link::DeepLinkAction::OpenChat { prompt } => {
-                eprintln!("deep link: open chat overlay (prompt: {:?})", prompt);
-            }
-            crate::deep_link::DeepLinkAction::LoadModel { model_id } => {
-                eprintln!("deep link: load model {model_id}");
-            }
-            crate::deep_link::DeepLinkAction::Install { repo, quant } => {
-                eprintln!("deep link: install repo {repo} quant={quant:?}");
-            }
-            crate::deep_link::DeepLinkAction::Ignore => {}
-        }
-    }
 }
 
 /// Builds the per-model preset data from the user settings.

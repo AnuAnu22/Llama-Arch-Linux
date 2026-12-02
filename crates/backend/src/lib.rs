@@ -269,6 +269,11 @@ impl LlamaServer {
         if let Some(parent) = log_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        // The router refuses to start when --models-dir does not exist, so the
+        // app owns creating it (the import flow then hard-links into it).
+        if let Some(models_dir) = &self.config.models_dir {
+            std::fs::create_dir_all(models_dir)?;
+        }
 
         let mut command = Command::new(&self.config.binary);
         command

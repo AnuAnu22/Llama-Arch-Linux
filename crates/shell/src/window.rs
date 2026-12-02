@@ -26,6 +26,7 @@ pub struct ChatOverlay {
     webview: WebView,
     base_url: Rc<RefCell<String>>,
     current_url: Rc<RefCell<String>>,
+    pending_prompt: Rc<RefCell<Option<String>>>,
 }
 
 impl ChatOverlay {
@@ -57,6 +58,7 @@ impl ChatOverlay {
         // monitor cannot be queried.
         let base_url = Rc::new(RefCell::new(base_url));
         let current_url = Rc::new(RefCell::new(String::new()));
+        let pending_prompt = Rc::new(RefCell::new(None::<String>));
 
         {
             let base_url = base_url.clone();
@@ -85,11 +87,32 @@ impl ChatOverlay {
 
         let spinner = gtk4::Spinner::new();
         spinner.set_size_request(20, 20);
+        let pending_prompt = pending_prompt.clone();
+        let pending_prompt_for_cb = pending_prompt.clone();
         {
             let spinner = spinner.clone();
-            webview.connect_load_changed(move |_, event| match event {
+            webview.connect_load_changed(move |view, event| match event {
                 webkit6::LoadEvent::Started => spinner.start(),
-                webkit6::LoadEvent::Finished | webkit6::LoadEvent::Committed => spinner.stop(),
+                webkit6::LoadEvent::Finished | webkit6::LoadEvent::Committed => {
+                    spinner.stop();
+                    let prompt = (*pending_prompt_for_cb.borrow()).clone();
+                    if let Some(prompt) = prompt {
+                        pending_prompt_for_cb.borrow_mut().take();
+                        let callback = move |result: Result<_, glib::Error>| {
+                            if let Err(error) = result {
+                                eprintln!("[overlay] prompt prefill failed: {error}");
+                            }
+                        };
+                        let cancellable = gtk4::gio::Cancellable::new();
+                        view.evaluate_javascript(
+                            &Self::prefill_script(&prompt),
+                            None,
+                            None,
+                            Some(&cancellable),
+                            callback,
+                        );
+                    }
+                }
                 _ => {}
             });
         }
@@ -123,6 +146,7 @@ impl ChatOverlay {
             webview,
             base_url,
             current_url,
+            pending_prompt,
         };
         // Prewarm: the load happens now, while the window is hidden, so the
         // first Alt+Space shows a ready WebUI.
@@ -159,6 +183,14 @@ impl ChatOverlay {
         }
         self.window.present();
         self.webview.grab_focus();
+    }
+
+    /// Opens the overlay for `model_id` and queues `prompt` for the
+    /// composer's WebKit page (deep-link handoffs deliver a chat prompt
+    /// straight into it).
+    pub fn summon_with_prompt(&self, model_id: Option<&str>, prompt: &str) {
+        *self.pending_prompt.borrow_mut() = Some(prompt.to_string());
+        self.summon(model_id);
     }
 
     pub fn hide(&self) {
@@ -212,6 +244,14 @@ impl ChatOverlay {
         let width = (geometry.width() as f64 * WIDTH_FRACTION).round() as i32;
         let height = (geometry.height() as f64 * HEIGHT_FRACTION).round() as i32;
         self.window.set_default_size(width.max(520), height.max(360));
+    }
+
+    /// JS that moves a value into the WebUI composer and fires the input
+    /// events the framework listens for.
+    fn prefill_script(prompt: &str) -> String {
+        let encoded = serde_json::to_string(prompt).unwrap_or_else(|_| "\"\"".to_string());
+        let prefix = "(function() { var el = document.querySelector('textarea, input[type=\"text\"], [contenteditable=\"true\"]'); if (!el) { return; } var proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; var setter = Object.getOwnPropertyDescriptor(proto, 'value').set; setter.call(el, ";
+        format!("{prefix}{encoded}); el.dispatchEvent(new Event('input', {{bubbles: true}})); el.dispatchEvent(new Event('change', {{bubbles: true}})); }})();")
     }
 }
 

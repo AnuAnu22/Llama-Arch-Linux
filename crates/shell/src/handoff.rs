@@ -1,12 +1,23 @@
-//! Second-instance handoff handling for the Linux port: a signalled
-//! background listener that consumes a pending handoff request and forwards
-//! it to the app (chat overlay / model load / install).
+//! Second-instance handoff handling for the Linux port.
+//!
+//! Mirrors the Windows named-event handoff: the activation that should be
+//! handled by an already-running instance (an "Open With" model file, a
+//! deep-link payload, an install request) lands in a pending handoff file
+//! plus a per-session Unix datagram signal; the running instance's listener
+//! picks it up and forwards it to the UI pump.
+//!
+//! A fresh instance checks whether a listener is already alive *before*
+//! binding its own socket: when one is, this process is the second instance
+//! and just writes its request into the pending slot before exiting — the
+//! primary consumes it after its listener starts.
 
+use std::os::unix::net::UnixDatagram;
 use std::path::PathBuf;
+use std::sync::mpsc;
 
 use llama_common::instance_handoff::{self, HandoffKind, HandoffRequest};
 
-/// Outcome of a handoff delivery.
+/// Outcome of a handoff delivery, mapped onto user-visible behavior.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HandoffOutcome {
     /// A chat prompt was delivered.
@@ -19,19 +30,64 @@ pub enum HandoffOutcome {
     None,
 }
 
-/// Consumes pending handoffs from a listening socket.
-pub fn drain_handoffs() -> Vec<HandoffRequest> {
-    let socket = instance_handoff::listen().expect("bind handoff socket");
-    let mut buffer = [0u8; 64];
-    let mut received = Vec::new();
-    while let Ok(read) = socket.recv(&mut buffer) {
-        if read == 0 {
-            break;
+/// True when another instance is listening for handoffs on this session.
+///
+/// Sends a probe datagram to the listener socket; a live listener accepts
+/// (and queues) it, a missing or dead socket fails. Cheap and lock-free.
+pub fn listener_alive() -> bool {
+    let path = instance_handoff::socket_path();
+    let Ok(socket) = UnixDatagram::unbound() else {
+        return false;
+    };
+    socket.send_to(b"ping", &path).is_ok()
+}
+
+/// Starts the listener thread that consumes pending handoffs and reports
+/// them on `sender`. The thread owns the socket for the process lifetime.
+pub fn start_listener(sender: mpsc::Sender<HandoffRequest>) -> std::thread::JoinHandle<()> {
+    let socket = instance_handoff::listen().expect("bind llama handoff socket");
+    std::thread::Builder::new()
+        .name("llama-handoff".to_string())
+        .spawn(move || {
+            let _ = sender.send(instance_handoff::try_consume());
+            let mut buffer = [0u8; 64];
+            loop {
+                let _ = socket.recv(&mut buffer);
+                let _ = sender.send(instance_handoff::try_consume());
+            }
+        })
+        .expect("spawn llama-handoff thread")
+}
+
+/// The pending handoff for this process's activation, if any: a `llama://`
+/// deep link, or a bare `.gguf` path (the "Open With" format).
+pub fn request_from_args() -> HandoffRequest {
+    for arg in std::env::args().skip(1) {
+        if arg.starts_with("llama://") {
+            let request = llama_common::deep_link::parse(Some(&arg));
+            return match crate::deep_link::resolve(&request) {
+                crate::deep_link::DeepLinkAction::OpenChat { prompt } => {
+                    HandoffRequest::for_text(prompt.unwrap_or_default())
+                }
+                crate::deep_link::DeepLinkAction::LoadModel { model_id } => {
+                    HandoffRequest::for_model_id(model_id)
+                }
+                crate::deep_link::DeepLinkAction::Install {
+                    repo,
+                    quant,
+                } => HandoffRequest::for_install(repo, quant.clone()),
+                crate::deep_link::DeepLinkAction::Ignore => HandoffRequest::NONE,
+            };
         }
-        let request = instance_handoff::try_consume();
-        received.push(request);
+
+        let candidate = arg.trim().trim_matches('"');
+        if llama_common::gguf_file::is_gguf(Some(candidate))
+            && std::path::Path::new(candidate).exists()
+        {
+            return HandoffRequest::for_model(candidate);
+        }
     }
-    received
+    HandoffRequest::NONE
 }
 
 /// Maps a handoff request to the user-visible outcome it represents.
@@ -52,7 +108,7 @@ pub fn outcome(request: &HandoffRequest) -> HandoffOutcome {
     }
 }
 
-/// Returns the pending handoff file location (exposed for diagnostics).
+/// Returns the pending-request file location (exposed for diagnostics).
 pub fn pending_path() -> PathBuf {
     instance_handoff::pending_path()
 }
@@ -67,7 +123,7 @@ mod tests {
         assert_eq!(
             outcome(&request),
             HandoffOutcome::Chat {
-                text: "hello there".to_string()
+                text: "hello there".to_string(),
             }
         );
     }
@@ -79,7 +135,7 @@ mod tests {
             outcome(&request),
             HandoffOutcome::Install {
                 repo: "org/model-GGUF".to_string(),
-                quant: Some("Q4_K_M".to_string())
+                quant: Some("Q4_K_M".to_string()),
             }
         );
     }

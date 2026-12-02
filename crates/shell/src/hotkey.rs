@@ -180,11 +180,19 @@ fn bind_shortcut(
         properties.end(),
     ]);
     let shortcuts = glib::Variant::array_from_iter::<glib::Variant>(std::iter::once(shortcut));
+    // The session handle is a DBus object path (`o`), not a string; and the
+    // trailing argument is the usual portal `a{sv}` options dict carrying the
+    // handle token.
+    let session = glib::Variant::parse(Some(glib::VariantTy::OBJECT_PATH), session)
+        .map_err(|error| format!("BindShortcuts: invalid session path: {error}"))?;
+    let options = glib::VariantDict::new(None);
+    let token_value = glib::Variant::from(token.clone());
+    options.insert_value("handle_token", &token_value);
     let parameters = glib::Variant::tuple_from_iter([
-        glib::Variant::from(session),
+        session,
         shortcuts,
         glib::Variant::from(""),
-        glib::Variant::from(token.clone()),
+        options.end(),
     ]);
     let request_handle =
         call_request_with(connection, "BindShortcuts", &parameters, &token)?;
@@ -232,15 +240,25 @@ fn call_request_with(
             "org.freedesktop.portal.GlobalShortcuts",
             method,
             Some(parameters),
-            Some(glib::VariantTy::OBJECT_PATH),
+            // Do not let GDBus enforce `o` here: several portal frontends
+            // (notably the KDE one) wrap the single out argument in a tuple,
+            // so accept either shape below.
+            None,
             gio::DBusCallFlags::NONE,
             10_000,
             None::<&gio::Cancellable>,
         )
         .map_err(|error| format!("{method}: {error}"))?;
-    let handle = reply
-        .get::<String>()
-        .ok_or_else(|| format!("{method}: no request handle"))?;
+    let handle = if reply.type_().is_tuple() {
+        reply
+            .child_value(0)
+            .get::<String>()
+            .ok_or_else(|| format!("{method}: no request handle"))?
+    } else {
+        reply
+            .get::<String>()
+            .ok_or_else(|| format!("{method}: no request handle"))?
+    };
     // The portal returns the concrete request path; the fallback reconstructs
     // the documented form when a portal returns an empty path.
     if handle.is_empty() {

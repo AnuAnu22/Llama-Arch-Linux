@@ -114,7 +114,12 @@ pub fn anchor_bottom_right(window: &gtk4::Window) -> bool {
     // is what the C API requires. The calls happen before realization.
     unsafe {
         if (api.is_supported)() == 0 {
-            eprintln!("layer-shell: compositor does not support wlr-layer-shell");
+            let backend = gtk4::gdk::Display::default()
+                .map(|display| display.type_().name().to_string())
+                .unwrap_or_else(|| "no display".to_string());
+            eprintln!(
+                "layer-shell: compositor does not support wlr-layer-shell ({backend})"
+            );
             return false;
         }
         let raw = window.as_ptr() as *mut GtkWindow;

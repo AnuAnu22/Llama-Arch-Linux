@@ -42,10 +42,10 @@ type QuitHandler = Rc<dyn Fn() + 'static>;
 type ChatHandler = Rc<dyn Fn(&str) + 'static>;
 type EscapeHandler = Rc<dyn Fn() + 'static>;
 type UnloadHandler = Rc<dyn Fn(&str) + 'static>;
+type LoadHandler = Rc<dyn Fn(&str) + 'static>;
 type DownloadHandler = Rc<dyn Fn(&str) + 'static>;
 type DetailsHandler = Rc<dyn Fn(&str) + 'static>;
 type RetryHandler = Rc<dyn Fn() + 'static>;
-type ImportHandler = Rc<dyn Fn(&str) + 'static>;
 type DeleteHandler = Rc<dyn Fn(&str) + 'static>;
 type OptionsHandler = Rc<dyn Fn(&str, Option<i64>, Option<String>) + 'static>;
 type HubQueryHandler = Rc<dyn Fn(&str, usize) + 'static>;
@@ -65,8 +65,6 @@ pub struct LlamaFlyout {
     pub models_page: Box,
     pub models_scrolled: ScrolledWindow,
     pub models_list: Box,
-    pub browse_button: Button,
-    pub import_button: Button,
     pub empty_label: Label,
     pub browse_status: Box,
     pub browse_status_ring: Spinner,
@@ -98,17 +96,14 @@ pub struct LlamaFlyout {
     pub quit_handler: QuitHandler,
     pub chat_handler: ChatHandler,
     pub unload_handler: UnloadHandler,
+    pub load_handler: LoadHandler,
     pub download_handler: DownloadHandler,
     pub details_handler: DetailsHandler,
     pub retry_handler: RetryHandler,
-    pub import_handler: ImportHandler,
     pub delete_handler: DeleteHandler,
     pub options_handler: OptionsHandler,
     pub hub_query_handler: HubQueryHandler,
     pub escape_handler: EscapeHandler,
-    /// True while the models list shows catalog families instead of the
-    /// installed models.
-    pub showing_browse: Rc<Cell<bool>>,
 }
 
 impl LlamaFlyout {
@@ -119,10 +114,10 @@ impl LlamaFlyout {
         quit_handler: QuitHandler,
         chat_handler: ChatHandler,
         unload_handler: UnloadHandler,
+        load_handler: LoadHandler,
         download_handler: DownloadHandler,
         details_handler: DetailsHandler,
         retry_handler: RetryHandler,
-        import_handler: ImportHandler,
         delete_handler: DeleteHandler,
         options_handler: OptionsHandler,
         hub_query_handler: HubQueryHandler,
@@ -133,6 +128,9 @@ impl LlamaFlyout {
         window.set_decorated(false);
         window.set_resizable(false);
         window.set_default_size(FLUTTER_WIDTH, FLUTTER_HEIGHT);
+        // A non-resizable window otherwise shrinks to its natural height; the
+        // Windows flyout keeps a fixed 420x560 frame regardless of content.
+        window.set_size_request(FLUTTER_WIDTH, FLUTTER_HEIGHT);
         window.add_css_class("llama-flyout");
         // Pin the flyout to the bottom-right corner above the panel where the
         // session supports layer-shell; otherwise the compositor places it.
@@ -222,50 +220,8 @@ impl LlamaFlyout {
             let callback: &dyn Fn(&str) = &*chat_command;
             callback("");
         });
-        let browse_button = Button::new();
-        browse_button.set_icon_name("view-grid-symbolic");
-        browse_button.set_tooltip_text(Some("Browse the model catalog"));
-        browse_button.add_css_class("llama-icon-button");
-
-        let import_button = Button::new();
-        import_button.set_icon_name("list-add-symbolic");
-        import_button.set_tooltip_text(Some("Import a model file"));
-        import_button.add_css_class("llama-icon-button");
-        {
-            let window = window.clone();
-            let handler = import_handler.clone();
-            import_button.connect_clicked(move |_| {
-                let dialog = gtk4::FileDialog::builder()
-                    .title("Import a GGUF model")
-                    .accept_label("Import")
-                    .build();
-                let filter = gtk4::FileFilter::new();
-                filter.set_name(Some("GGUF models (*.gguf)"));
-                filter.add_pattern("*.gguf");
-                filter.add_pattern("*.GGUF");
-                let filters = gio::ListStore::new::<gtk4::FileFilter>();
-                filters.append(&filter);
-                dialog.set_filters(Some(&filters));
-                let handler = handler.clone();
-                dialog.open(Some(&window), None::<&gio::Cancellable>, move |result| {
-                    match result {
-                        Ok(file) => {
-                            if let Some(path) = file.path() {
-                                let callback: &dyn Fn(&str) = &*handler;
-                                callback(&path.to_string_lossy());
-                            }
-                        }
-                        Err(error) if error.matches(gio::IOErrorEnum::Cancelled) => {}
-                        Err(error) => eprintln!("model import dialog failed: {error}"),
-                    }
-                });
-            });
-        }
-
         heading_row.append(&models_heading);
         heading_row.append(&server_link);
-        heading_row.append(&browse_button);
-        heading_row.append(&import_button);
         heading_row.set_margin_top(0);
         heading_row.set_margin_bottom(4);
 
@@ -365,6 +321,8 @@ impl LlamaFlyout {
                 if window.is_active() {
                     activation.set(Some(Instant::now()));
                 } else if let Some(activated_at) = activation.get() {
+                    // Auto-hide on window deactivation, once the grace period
+                    // after activation has elapsed (Windows parity).
                     if activated_at.elapsed() >= DEACTIVATE_GRACE {
                         activation.set(None);
                         last_deactivate_hide.set(Some(Instant::now()));
@@ -458,6 +416,7 @@ impl LlamaFlyout {
 
         // ---- Root container.
         let root = Box::new(Orientation::Vertical, 0);
+        root.add_css_class("llama-surface");
         root.append(&header);
         root.append(&divider);
         root.append(&card);
@@ -481,8 +440,6 @@ impl LlamaFlyout {
             models_page,
             models_scrolled,
             models_list,
-            browse_button,
-            import_button,
             empty_label,
             browse_status: status_panel,
             browse_status_ring,
@@ -510,15 +467,14 @@ impl LlamaFlyout {
             quit_handler,
             chat_handler,
             unload_handler,
+            load_handler,
             download_handler,
             details_handler,
             retry_handler,
-            import_handler,
             delete_handler,
             options_handler,
             hub_query_handler,
             escape_handler,
-            showing_browse: Rc::new(Cell::new(false)),
         };
 
         {
@@ -538,16 +494,6 @@ impl LlamaFlyout {
         }
 
         flyout
-    }
-
-    /// Wires the Browse/Installed toggle (needs the `Rc` for a weak self).
-    pub fn connect_browse(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        self.browse_button.connect_clicked(move |_| {
-            if let Some(flyout) = weak.upgrade() {
-                flyout.toggle_browse();
-            }
-        });
     }
 
     /// Wires the debounced Hub search box and load-more rows.
@@ -579,21 +525,6 @@ impl LlamaFlyout {
                 callback(&query, 0);
             });
         });
-    }
-
-    /// Shows the installed models again, or the catalog when the button is
-    /// pressed while already browsing.
-    pub fn toggle_browse(&self) {
-        if self.showing_browse.get() {
-            self.refresh_installed();
-            return;
-        }
-        let families = self.state.families.borrow().clone();
-        if families.is_empty() {
-            self.set_browse_status(true, "The model catalog is still loading…");
-            return;
-        }
-        self.show_browse(&families);
     }
 
     // ------------------------------------------------------------------
@@ -811,13 +742,31 @@ impl LlamaFlyout {
     // Models list
     // ------------------------------------------------------------------
 
+    /// Rebuilds the one continuous list: installed models, in-flight
+    /// downloads, then the "Browse more" separator and the featured catalog
+    /// families (the machine's fitting families first, catalog order inside
+    /// each half — the Windows list's ordering).
     pub fn refresh_installed(&self) {
-        self.showing_browse.set(false);
-        self.browse_button.set_tooltip_text(Some("Browse the model catalog"));
         self.clear_list();
         let installed = self.state.installed.borrow().clone();
         let active = self.state.download_rows();
-        if installed.is_empty() && active.is_empty() {
+
+        // Snapshot and stable-partition the featured families: estimates that
+        // don't fit sink below the ones that do, without reordering either
+        // half. A family with no builds stays at full strength (fail open).
+        let mut families: Vec<ModelFamily> = self
+            .state
+            .families
+            .borrow()
+            .iter()
+            .filter(|family| family.featured)
+            .cloned()
+            .collect();
+        let (fitting, rest): (Vec<_>, Vec<_>) = families
+            .drain(..)
+            .partition(|family| self.family_fits(family));
+
+        if installed.is_empty() && active.is_empty() && fitting.is_empty() && rest.is_empty() {
             self.models_list.append(&self.empty_label);
             return;
         }
@@ -831,27 +780,69 @@ impl LlamaFlyout {
             self.models_list
                 .append(&self.download_row(model_id, subtitle));
         }
+        if !fitting.is_empty() || !rest.is_empty() {
+            if !installed.is_empty() || !active.is_empty() {
+                self.models_list.append(&self.browse_separator());
+            }
+            for family in fitting.iter().chain(rest.iter()) {
+                self.models_list.append(&self.family_row(family));
+            }
+        }
     }
 
-    pub fn show_browse(&self, families: &[ModelFamily]) {
-        self.showing_browse.set(true);
-        self.browse_button
-            .set_tooltip_text(Some("Back to installed models"));
-        self.clear_list();
-        if families.is_empty() {
-            self.models_list.append(&self.empty_label);
-            return;
+    /// Whether any build of `family` is estimated to fit this machine.
+    fn family_fits(&self, family: &ModelFamily) -> bool {
+        let mut any_build = false;
+        for size in &family.sizes {
+            for build in &size.builds {
+                any_build = true;
+                if self
+                    .state
+                    .fit_verdict(&size.params, &build.quant, build.size_bytes)
+                    .level
+                    != llama_backend::fit::HardwareFitLevel::NoWay
+                {
+                    return true;
+                }
+            }
         }
-        // Only catalog-featured families get a browse row; catalog order is
-        // the display policy (matching RecommendedFiltering.FilterForDisplay).
-        for family in families.iter().filter(|family| family.featured) {
-            self.models_list.append(&self.family_row(family));
-        }
+        // No builds: fail open rather than dimming something unknown.
+        !any_build
+    }
+
+    /// The quiet "Browse more" transition between the user's models and the
+    /// catalog, matching the Windows list separator.
+    fn browse_separator(&self) -> Box {
+        let row = Box::new(Orientation::Horizontal, 8);
+        row.set_margin_top(6);
+        row.set_margin_bottom(6);
+        let left = Box::new(Orientation::Horizontal, 0);
+        left.add_css_class("llama-divider");
+        left.set_size_request(1, 1);
+        left.set_hexpand(true);
+        let label = Label::new(Some("Browse more"));
+        label.add_css_class("llama-caption");
+        let right = Box::new(Orientation::Horizontal, 0);
+        right.add_css_class("llama-divider");
+        right.set_size_request(1, 1);
+        right.set_hexpand(true);
+        row.append(&left);
+        row.append(&label);
+        row.append(&right);
+        row
     }
 
     /// Starts a download and shows its row immediately.
     pub fn start_download_action(&self, model_id: &str) {
         self.state.start_download(model_id.to_string(), None);
+        self.refresh_installed();
+    }
+
+    /// Loads a model through the server, then refreshes the rows.
+    pub fn load_action(&self, model_id: &str) {
+        if let Err(error) = self.state.load(model_id) {
+            eprintln!("load {model_id} failed: {error}");
+        }
         self.refresh_installed();
     }
 
@@ -915,56 +906,123 @@ impl LlamaFlyout {
         clear_box(&self.models_list);
     }
 
+    /// The 32px rounded brand tile every row leads with.
+    fn logo_tile(slug: &str) -> Box {
+        let tile = Box::new(Orientation::Vertical, 0);
+        tile.add_css_class("llama-logo-tile");
+        tile.set_size_request(32, 32);
+        tile.set_valign(Align::Center);
+        if let Some(pixbuf) = assets::brand_logo_pixbuf(slug, assets::dark_theme()) {
+            let image = Image::from_pixbuf(Some(&pixbuf));
+            image.set_pixel_size(24);
+            image.set_halign(Align::Center);
+            image.set_valign(Align::Center);
+            tile.append(&image);
+        }
+        tile
+    }
+
+    fn installed_logo_slug(model: &InstalledModel) -> &'static str {
+        llama_common::model_brand_names::brand_from_name(Some(&model.id)).unwrap_or("gguf")
+    }
+
+    fn family_logo_slug(family: &ModelFamily) -> &'static str {
+        llama_common::model_brand_names::brand_from_name(Some(&family.brand))
+            .or_else(|| llama_common::model_brand_names::brand_from_name(Some(&family.name)))
+            .unwrap_or("gguf")
+    }
+
+    /// The row's navigation hit target: the brand tile plus the text block.
+    /// The action icons live outside it, so no buttons are nested.
+    fn row_body(&self, logo: &str, texts: &Box) -> Button {
+        let body = Button::new();
+        body.add_css_class("llama-row-body");
+        body.set_hexpand(true);
+        body.set_halign(Align::Fill);
+        let content = Box::new(Orientation::Horizontal, 10);
+        content.set_valign(Align::Center);
+        content.append(&Self::logo_tile(logo));
+        content.append(texts);
+        body.set_child(Some(&content));
+        body
+    }
+
     fn installed_row(&self, model: &InstalledModel) -> Box {
         let row = Box::new(Orientation::Horizontal, 8);
         row.add_css_class("llama-row");
         row.set_margin_top(2);
         row.set_margin_bottom(2);
+        row.set_tooltip_text(Some(&model.id));
 
         let texts = Box::new(Orientation::Vertical, 0);
         let title = Label::new(Some(&model.id));
         title.add_css_class("llama-body");
-        title.set_max_width_chars(20);
+        title.set_max_width_chars(24);
+        title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        title.set_halign(Align::Start);
         let subtitle = Label::new(Some(&Self::installed_subtitle(model)));
         subtitle.add_css_class("llama-caption");
+        subtitle.set_max_width_chars(28);
+        subtitle.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
+        subtitle.set_halign(Align::Start);
         texts.append(&title);
         texts.append(&subtitle);
 
-        let spacer = Box::new(Orientation::Horizontal, 0);
-        spacer.set_hexpand(true);
-
-        let details = Button::from_icon_name("go-next-symbolic");
-        details.set_tooltip_text(Some("Details"));
+        let body = self.row_body(Self::installed_logo_slug(model), &texts);
+        body.set_tooltip_text(Some("Open model details"));
         let details_handler = self.details_handler.clone();
         let details_model_id = model.id.clone();
-        details.connect_clicked(move |_| {
+        body.connect_clicked(move |_| {
             let callback: &dyn Fn(&str) = &*details_handler;
             callback(&details_model_id);
         });
+        row.append(&body);
 
-        let chat = Button::from_icon_name("document-open-symbolic");
-        chat.set_tooltip_text(Some("Chat"));
-        let chat_handler = self.chat_handler.clone();
-        let chat_model_id = model.id.clone();
-        chat.connect_clicked(move |_| {
-            let callback: &dyn Fn(&str) = &*chat_handler;
-            callback(&chat_model_id);
-        });
+        let loaded = model
+            .download_state()
+            .is_some_and(|state| matches!(state, crate::ui::state::InstalledState::Loaded));
+        if loaded {
+            let chat = Button::from_icon_name("document-open-symbolic");
+            chat.set_tooltip_text(Some("Chat with model"));
+            chat.add_css_class("llama-icon-button");
+            let chat_handler = self.chat_handler.clone();
+            let chat_model_id = model.id.clone();
+            chat.connect_clicked(move |_| {
+                let callback: &dyn Fn(&str) = &*chat_handler;
+                callback(&chat_model_id);
+            });
+            row.append(&chat);
 
-        let unload = Button::with_label("Unload");
-        unload.set_tooltip_text(Some("Unload the model"));
-        let unload_handler = self.unload_handler.clone();
-        let unload_model_id = model.id.clone();
-        unload.connect_clicked(move |_| {
-            let callback: &dyn Fn(&str) = &*unload_handler;
-            callback(&unload_model_id);
-        });
-
-        row.append(&texts);
-        row.append(&spacer);
-        row.append(&details);
-        row.append(&chat);
-        row.append(&unload);
+            let unload = Button::from_icon_name("media-playback-stop-symbolic");
+            unload.set_tooltip_text(Some("Stop model"));
+            unload.add_css_class("llama-icon-button");
+            let unload_handler = self.unload_handler.clone();
+            let unload_model_id = model.id.clone();
+            unload.connect_clicked(move |_| {
+                let callback: &dyn Fn(&str) = &*unload_handler;
+                callback(&unload_model_id);
+            });
+            row.append(&unload);
+        } else if model
+            .download_state()
+            .is_some_and(|state| matches!(state, crate::ui::state::InstalledState::Loading))
+        {
+            let spinner = Spinner::new();
+            spinner.set_size_request(16, 16);
+            spinner.start();
+            row.append(&spinner);
+        } else {
+            let load = Button::from_icon_name("media-playback-start-symbolic");
+            load.set_tooltip_text(Some("Load model"));
+            load.add_css_class("llama-icon-button");
+            let load_handler = self.load_handler.clone();
+            let load_model_id = model.id.clone();
+            load.connect_clicked(move |_| {
+                let callback: &dyn Fn(&str) = &*load_handler;
+                callback(&load_model_id);
+            });
+            row.append(&load);
+        }
         row
     }
 
@@ -974,30 +1032,55 @@ impl LlamaFlyout {
         row.set_margin_top(2);
         row.set_margin_bottom(2);
 
+        // Name │ parameter sizes, then the one-line catalog description —
+        // variant-independent, as in the Windows family row.
+        let mut params: Vec<&str> = Vec::new();
+        for size in &family.sizes {
+            if !size.params.is_empty() && !params.contains(&size.params.as_str()) {
+                params.push(&size.params);
+            }
+        }
+        let sizes = if params.is_empty() {
+            format!("{} models", family.sizes.len())
+        } else {
+            params.join(" · ")
+        };
+
         let texts = Box::new(Orientation::Vertical, 0);
+        let title_row = Box::new(Orientation::Horizontal, 6);
+        title_row.set_halign(Align::Start);
         let title = Label::new(Some(&family.name));
         title.add_css_class("llama-body");
         title.set_max_width_chars(20);
-        let subtitle = Label::new(Some(&format!("{} models", family.sizes.len())));
-        subtitle.add_css_class("llama-caption");
-        texts.append(&title);
-        texts.append(&subtitle);
+        title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        let sizes_label = Label::new(Some(&sizes));
+        sizes_label.add_css_class("llama-caption");
+        sizes_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        title_row.append(&title);
+        title_row.append(&sizes_label);
+        texts.append(&title_row);
 
-        let spacer = Box::new(Orientation::Horizontal, 0);
-        spacer.set_hexpand(true);
+        let description = Label::new(Some(&family.description));
+        description.add_css_class("llama-caption");
+        description.set_halign(Align::Start);
+        description.set_max_width_chars(32);
+        description.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        texts.append(&description);
 
-        let details = Button::from_icon_name("document-open-symbolic");
-        details.set_tooltip_text(Some("Details"));
+        let body = self.row_body(Self::family_logo_slug(family), &texts);
+        body.set_tooltip_text(Some("Open family details"));
         let details_handler = self.details_handler.clone();
         let family_key = family.name.clone();
-        details.connect_clicked(move |_| {
+        body.connect_clicked(move |_| {
             let callback: &dyn Fn(&str) = &*details_handler;
             callback(&family_key);
         });
+        row.append(&body);
 
-        row.append(&texts);
-        row.append(&spacer);
-        row.append(&details);
+        let chevron = Image::from_icon_name("go-next-symbolic");
+        chevron.add_css_class("llama-chevron");
+        chevron.set_valign(Align::Center);
+        row.append(&chevron);
         row
     }
 

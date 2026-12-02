@@ -21,8 +21,13 @@ const DARK: &str = "
 @define-color llama-link #4C8DFF;
 
 window.llama-flyout {
-  background-color: #2D2D30;
+  background-color: transparent;
   color: @llama-fg;
+}
+
+.llama-surface {
+  background-color: #2D2D30;
+  border: 1px solid @llama-card-stroke;
   border-radius: 8px;
 }
 
@@ -96,6 +101,30 @@ window.llama-flyout {
 
 .llama-row:hover {
   background-color: @llama-subtle;
+}
+
+/* The row's navigation hit target: transparent chrome so the row itself
+   paints the hover fill, exactly like the WinUI row body button. */
+.llama-row-body {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  min-height: 0;
+  min-width: 0;
+}
+
+.llama-row-body:hover {
+  background: transparent;
+}
+
+.llama-logo-tile {
+  background-color: @llama-control;
+  border-radius: 4px;
+}
+
+.llama-chevron {
+  color: @llama-fg-tertiary;
 }
 
 .llama-fit {

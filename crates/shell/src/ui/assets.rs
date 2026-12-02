@@ -54,32 +54,51 @@ fn asset_bytes(key: &str) -> Option<&'static [u8]> {
         .map(|(_, bytes)| *bytes)
 }
 
-/// The brand-mark bytes for a slug at the current theme.
-pub fn brand_logo_bytes(slug: &str, dark: bool) -> Option<&'static [u8]> {
-    let key = if dark {
-        match slug {
+/// The asset key for a brand slug in the requested theme.
+fn brand_key(slug: &str, dark: bool) -> Option<&'static str> {
+    let known = matches!(
+        slug,
+        "qwen" | "gemma" | "gpt" | "mistral" | "z" | "nvidia" | "gguf"
+    );
+    if !known {
+        return None;
+    }
+    if slug == "gguf" {
+        return Some("gguf");
+    }
+    if dark {
+        // The default marks are already light-on-transparent.
+        Some(match slug {
             "qwen" => "qwen",
             "gemma" => "gemma",
             "gpt" => "gpt",
             "mistral" => "mistral",
             "z" => "z",
             "nvidia" => "nvidia",
-            "gguf" => "gguf",
-            _ => return None,
-        }
+            _ => unreachable!(),
+        })
     } else {
-        match slug {
+        Some(match slug {
             "qwen" => "qwen.light",
             "gemma" => "gemma.light",
             "gpt" => "gpt.light",
             "mistral" => "mistral.light",
             "z" => "z.light",
             "nvidia" => "nvidia.light",
-            "gguf" => "gguf",
-            _ => return None,
-        }
-    };
-    asset_bytes(key)
+            _ => unreachable!(),
+        })
+    }
+}
+
+/// The brand-mark bytes for a slug at the requested theme.
+pub fn brand_logo_bytes(slug: &str, dark: bool) -> Option<&'static [u8]> {
+    brand_key(slug, dark).and_then(asset_bytes)
+}
+
+/// The brand-mark raster for a slug, falling back to the generic model tile.
+pub fn brand_logo_pixbuf(slug: &str, dark: bool) -> Option<Pixbuf> {
+    let key = brand_key(slug, dark).unwrap_or("gguf");
+    pixbuf(key)
 }
 
 /// The scratch directory holding rasterized assets.

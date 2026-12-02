@@ -48,20 +48,20 @@ Legend: ✅ implemented · 🟨 in progress · ⬜ pending · ➖ platform equiv
 | --- | --- | --- |
 | Remote catalogue (families → sizes → builds, flatten) | `catalog::fetch_families` / `flatten` | ✅ |
 | Microsoft Aion catalogue supplement (genuinely missing in baseline) | `catalog::aion` | ✅ |
-| Hub search / pagination / failure classification | `huggingface::HubClient` | 🟨 |
-| Repository file listing + GGUF selection | `huggingface::repo` | 🟨 |
+| Hub search / pagination / failure classification | `huggingface::HubClient` | ✅ |
+| Repository file listing + GGUF selection | `huggingface::repo` | ✅ |
 | Model family metadata | `huggingface::family` | ⬜ |
 | Download with progress, speed, ETA, pause/resume/cancel | `backend::download` | 🟨 |
 | Download failure classification | `common::download_failure` | ✅ |
 | Model load / unload / delete | `backend::models` + `backend::manager` | ✅ |
-| Local import (Open With, share, managed, install, enrolled folders) | `backend::local_import` | ⬜ |
+| Local import (Open With, share, managed, install, enrolled folders) | `backend::local_import` | ✅ |
 | Enrolled folder scan + watch | `backend::enrolled` | ⬜ |
-| Memory fit + context memory estimate | `backend::memory` | ⬜ |
-| Hardware fit heuristic (Fit / Might / NoWay) | `backend::fit` | ⬜ |
-| Per-model context/quantization options subrow (genuinely missing in baseline) | `shell::views::model_options` | ⬜ |
+| Memory fit + context memory estimate | `backend::memory` | ✅ |
+| Hardware fit heuristic (Fit / Might / NoWay) | `backend::fit` | ✅ |
+| Per-model context/quantization options subrow (genuinely missing in baseline) | `shell::views::model_options` | ✅ |
 | Model brand names / display names | `common::brands` | 🟨 |
 | Installed models from the Hub cache | `catalog::fetch_local` | ✅ |
-| Installed / family / Hub row UI parity | `shell::views` | ⬜ |
+| Installed / family / Hub row UI parity | `shell::views` (flyout rows) | ✅ |
 
 ## 3. Chat overlay and WebView
 
@@ -69,9 +69,9 @@ Legend: ✅ implemented · 🟨 in progress · ⬜ pending · ➖ platform equiv
 | --- | --- | --- |
 | GTK4 window hosting WebKitGTK 6.0 | `shell::window` | ✅ |
 | Load managed server chat URL | `shell::window` | ✅ |
-| Alt+Space global hotkey summon/dismiss | `shell::hotkey` | ⬜ |
-| Esc dismiss, hide-not-close, prewarm | `shell::overlay` | ⬜ |
-| Refresh semantics / monitor pin | `shell::overlay` | ⬜ |
+| Alt+Space global hotkey summon/dismiss | `shell::hotkey` (GlobalShortcuts portal) | ✅ |
+| Esc dismiss, hide-not-close, prewarm | `shell::overlay` (WebKit) | ✅ |
+| Refresh semantics / monitor pin | `shell::overlay` | 🟨 |
 | WebView origin policy | `common::web_origin` | 🟨 |
 | Chat round-trip through managed server | verified via `/v1/chat/completions` | ✅ |
 
@@ -79,14 +79,14 @@ Legend: ✅ implemented · 🟨 in progress · ⬜ pending · ➖ platform equiv
 
 | Feature | Rust target | Status |
 | --- | --- | --- |
-| StatusNotifierItem tray icon/menu | `shell::tray` | ⬜ |
-| Theme-aware icon | `shell::tray` | ⬜ |
-| Freedesktop notifications + progress/cancel actions | `shell::notify` | ⬜ |
-| Settings model + persistence | `shell::settings` | 🟨 |
-| Settings window parity | `shell::settings_window` | ⬜ |
-| Startup autostart entry | `shell::autostart` | ⬜ |
-| Logging + sanitization | `common::log` | 🟨 |
-| Update checker | `common::update` | 🟨 |
+| StatusNotifierItem tray icon/menu | `shell::tray` (ksni) | ✅ |
+| Theme-aware icon | `shell::tray` | ✅ |
+| Freedesktop notifications + progress/cancel actions | `shell::app::notify` | ✅ |
+| Settings model + persistence | `shell::settings` | ✅ |
+| Settings window parity | `shell::settings_window` | ✅ |
+| Startup autostart entry | `shell::autostart` | ✅ |
+| Logging + sanitization | `common::log` | ✅ |
+| Update checker | `common::update_checker` | ✅ |
 | Secret storage via keyring | `common::secrets` | 🟨 |
 | User-agent policy | `common::user_agent` | 🟨 |
 
@@ -94,10 +94,14 @@ Legend: ✅ implemented · 🟨 in progress · ⬜ pending · ➖ platform equiv
 
 | Feature | Rust target | Status |
 | --- | --- | --- |
-| `llama://` scheme handling | `shell::deeplink` | 🟨 |
-| Open With deep-link handoff (genuinely missing in baseline) | `shell::open_with` | 🟨 |
-| Single-instance handoff | `shell::instance` | 🟨 |
-| Shared image import | `common::shared_image` | 🟨 |
+| `llama://` scheme handling | `shell::deeplink` | ✅ |
+| Open With deep-link handoff (genuinely missing in baseline) | `shell::deep_link` + `shell::handoff` + `backend::local_import` | ✅ |
+| Single-instance handoff | `shell::handoff` (Unix socket + pending file) | ✅ |
+| Shared image import | `common::shared_image` | ✅ |
+
+The installed `.desktop` entry registers `MimeType=x-scheme-handler/llama;
+application/x-gguf;`, so dropping or choosing a `.gguf` file under the app
+name is offered as “Open with Llama”.
 
 ## 6. Deliberate platform deviations
 

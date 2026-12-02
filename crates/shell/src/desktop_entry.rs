@@ -54,7 +54,7 @@ pub fn render(exec: &str) -> String {
          StartupWMClass=llama-shell\n\
          Categories=Development;Utility;\n\
          Keywords=llama;llm;gguf;chat;\n\
-         MimeType=x-scheme-handler/llama;\n\
+         MimeType=x-scheme-handler/llama;application/x-gguf;\n\
          X-GNOME-UsesNotifications=true\n"
     )
 }
@@ -94,7 +94,7 @@ mod tests {
     fn entry_declares_the_scheme_handler_and_app_id() {
         let text = render("/usr/bin/llama-shell");
         assert!(text.contains("Exec=/usr/bin/llama-shell %u"));
-        assert!(text.contains("MimeType=x-scheme-handler/llama;"));
+        assert!(text.contains("MimeType=x-scheme-handler/llama;application/x-gguf;"));
         assert!(text.contains("StartupWMClass=llama-shell"));
     }
 
