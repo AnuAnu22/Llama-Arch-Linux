@@ -60,7 +60,7 @@ pub struct LlamaFlyout {
     pub actions: Box,
     pub settings_button: Button,
     pub quit_button: Button,
-    pub card: ScrolledWindow,
+    pub card: Box,
     pub card_content: Box,
     pub models_page: Box,
     pub models_scrolled: ScrolledWindow,
@@ -82,6 +82,7 @@ pub struct LlamaFlyout {
     pub version_label: Label,
     pub relaunch_button: Button,
     pub details_host: Box,
+    pub details_scrolled: ScrolledWindow,
     pub details_title: Label,
     pub details_body: Box,
     pub details_back: Button,
@@ -127,10 +128,11 @@ impl LlamaFlyout {
         window.set_title(Some("Llama"));
         window.set_decorated(false);
         window.set_resizable(false);
-        window.set_default_size(FLUTTER_WIDTH, FLUTTER_HEIGHT);
-        // A non-resizable window otherwise shrinks to its natural height; the
-        // Windows flyout keeps a fixed 420x560 frame regardless of content.
-        window.set_size_request(FLUTTER_WIDTH, FLUTTER_HEIGHT);
+        window.set_default_size(FLUTTER_WIDTH, -1);
+        // Non-resizable: the window tracks the content's natural height, so
+        // the Hub panel grows the flyout rather than squeezing the models
+        // card (the macOS menu's sizing; the Windows flyout is a fixed 560).
+        window.set_size_request(FLUTTER_WIDTH, -1);
         window.add_css_class("llama-flyout");
         // Pin the flyout to the bottom-right corner above the panel where the
         // session supports layer-shell; otherwise the compositor places it.
@@ -142,6 +144,7 @@ impl LlamaFlyout {
 
         let logo_button = Button::new();
         logo_button.set_child(Some(&logo_image));
+        logo_button.add_css_class("llama-logo-button");
         logo_button.set_tooltip_text(Some("Open llama.app"));
         let logo_window = window.clone();
         logo_button.connect_clicked(move |_| {
@@ -201,18 +204,39 @@ impl LlamaFlyout {
         divider.set_margin_end(16);
 
         // ---- Models card: heading, scrollable installed/family list, status.
+        let screen_height = gtk4::gdk::Display::default()
+            .map(|display| {
+                let monitors = display.monitors();
+                let mut height = 0;
+                for index in 0..monitors.n_items() {
+                    if let Some(monitor) = monitors
+                        .item(index)
+                        .and_downcast::<gtk4::gdk::Monitor>()
+                    {
+                        height = height.max(monitor.geometry().height());
+                    }
+                }
+                height
+            })
+            .filter(|height| *height > 0)
+            .unwrap_or(1080);
+        let list_cap = (screen_height - 560).clamp(220, 480);
         let models_list = Box::new(Orientation::Vertical, 0);
         models_list.add_css_class("llama-models-list");
 
         let models_scrolled = ScrolledWindow::new();
         models_scrolled.set_child(Some(&models_list));
         models_scrolled.set_vexpand(true);
+        models_scrolled.set_propagate_natural_height(true);
+        models_scrolled.set_max_content_height(list_cap);
+        models_scrolled.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
+        models_scrolled.set_overlay_scrolling(false);
 
         let heading_row = Box::new(Orientation::Horizontal, 8);
         let models_heading = Label::new(Some("Models"));
         models_heading.add_css_class("llama-heading");
         let server_link = Button::new();
-        server_link.set_icon_name("document-open-symbolic");
+        server_link.set_icon_name("external-link-symbolic");
         server_link.set_tooltip_text(Some("Open chat"));
         server_link.add_css_class("llama-icon-button");
         let chat_command = chat_handler.clone();
@@ -246,6 +270,7 @@ impl LlamaFlyout {
         models_list.append(&empty_label);
 
         let models_page = Box::new(Orientation::Vertical, 0);
+        models_page.set_vexpand(true);
         models_page.append(&heading_row);
         models_page.append(&models_scrolled);
         models_page.append(&status_panel);
@@ -263,9 +288,17 @@ impl LlamaFlyout {
         details_header.append(&details_back);
         details_header.append(&details_title);
         let details_body = Box::new(Orientation::Vertical, 6);
+        let details_scrolled = ScrolledWindow::new();
+        details_scrolled.set_child(Some(&details_body));
+        details_scrolled.set_vexpand(true);
+        details_scrolled.set_propagate_natural_height(true);
+        details_scrolled.set_max_content_height(list_cap + 20);
+        details_scrolled.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
+        details_scrolled.set_overlay_scrolling(false);
         let details_host = Box::new(Orientation::Vertical, 6);
+        details_host.set_vexpand(true);
         details_host.append(&details_header);
-        details_host.append(&details_body);
+        details_host.append(&details_scrolled);
         details_host.set_visible(false);
         let back_page = models_page.clone();
         let back_details = details_host.clone();
@@ -333,17 +366,19 @@ impl LlamaFlyout {
         }
 
         let card_content = Box::new(Orientation::Vertical, 0);
+        card_content.set_vexpand(true);
         card_content.append(&models_page);
         card_content.append(&details_host);
 
-        let card = ScrolledWindow::new();
-        card.set_child(Some(&card_content));
+        let card = Box::new(Orientation::Vertical, 0);
         card.set_vexpand(true);
         card.set_margin_top(12);
         card.set_margin_bottom(12);
         card.set_margin_start(16);
         card.set_margin_end(16);
         card.add_css_class("llama-card");
+        card.add_css_class("llama-flyout-card");
+        card.append(&card_content);
 
         // ---- Hub search.
         let hub_search = SearchEntry::new();
@@ -367,6 +402,9 @@ impl LlamaFlyout {
         hub_status_row.append(&hub_close_button);
         let hub_results_scrolled = ScrolledWindow::new();
         hub_results_scrolled.set_max_content_height(190);
+        hub_results_scrolled.set_propagate_natural_height(true);
+        hub_results_scrolled.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
+        hub_results_scrolled.set_overlay_scrolling(false);
         let hub_results_list = Box::new(Orientation::Vertical, 4);
         hub_results_scrolled.set_child(Some(&hub_results_list));
         hub_results_panel.append(&hub_status_row);
@@ -374,8 +412,17 @@ impl LlamaFlyout {
 
         let hub = Box::new(Orientation::Vertical, 6);
         let hub_search_row = Box::new(Orientation::Horizontal, 4);
-        let hf_tile = Image::from_pixbuf(assets::pixbuf("huggingface").as_ref());
-        hf_tile.set_pixel_size(32);
+        let hf_tile = Box::new(Orientation::Vertical, 0);
+        hf_tile.add_css_class("llama-logo-tile");
+        hf_tile.set_size_request(32, 32);
+        hf_tile.set_valign(Align::Center);
+        if let Some(pixbuf) = assets::pixbuf("huggingface") {
+            let mark = Image::from_pixbuf(Some(&pixbuf));
+            mark.set_pixel_size(18);
+            mark.set_halign(Align::Center);
+            mark.set_valign(Align::Center);
+            hf_tile.append(&mark);
+        }
         hub_search_row.append(&hf_tile);
         hub_search_row.append(&hub_search);
         hub.append(&hub_search_row);
@@ -457,6 +504,7 @@ impl LlamaFlyout {
             version_label,
             relaunch_button,
             details_host,
+            details_scrolled,
             details_title,
             details_body,
             details_back,
@@ -707,6 +755,7 @@ impl LlamaFlyout {
         self.hub_status_ring.set_visible(false);
         self.hub_results.set_visible(true);
         self.hub_results_list.set_visible(true);
+        self.models_scrolled.vadjustment().set_value(0.0);
     }
 
     /// Shows a Hub failure message instead of a result list.
@@ -715,6 +764,7 @@ impl LlamaFlyout {
         self.hub_status_text.set_text(text);
         self.hub_results.set_visible(true);
         self.hub_results_list.set_visible(false);
+        self.models_scrolled.vadjustment().set_value(0.0);
     }
 
     fn hub_load_more_row(&self, query: &str, skip: usize) -> Box {
@@ -887,6 +937,7 @@ impl LlamaFlyout {
     pub fn set_details_installed(&self, model: &InstalledModel) {
         self.details_title.set_text(&model.id);
         clear_box(&self.details_body);
+        self.details_scrolled.vadjustment().set_value(0.0);
         let content = self.installed_details(model);
         self.details_body.append(&content);
         self.models_page.set_visible(false);
@@ -896,6 +947,7 @@ impl LlamaFlyout {
     pub fn set_details_family(&self, family: &ModelFamily) {
         self.details_title.set_text(&family.name);
         clear_box(&self.details_body);
+        self.details_scrolled.vadjustment().set_value(0.0);
         let content = self.family_details(family);
         self.details_body.append(&content);
         self.models_page.set_visible(false);
@@ -956,7 +1008,7 @@ impl LlamaFlyout {
 
         let texts = Box::new(Orientation::Vertical, 0);
         let title = Label::new(Some(&model.id));
-        title.add_css_class("llama-body");
+        title.add_css_class("llama-installed-title");
         title.set_max_width_chars(24);
         title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         title.set_halign(Align::Start);
@@ -982,7 +1034,7 @@ impl LlamaFlyout {
             .download_state()
             .is_some_and(|state| matches!(state, crate::ui::state::InstalledState::Loaded));
         if loaded {
-            let chat = Button::from_icon_name("document-open-symbolic");
+            let chat = Button::from_icon_name("chat-message-new-symbolic");
             chat.set_tooltip_text(Some("Chat with model"));
             chat.add_css_class("llama-icon-button");
             let chat_handler = self.chat_handler.clone();
@@ -1050,20 +1102,23 @@ impl LlamaFlyout {
         let title_row = Box::new(Orientation::Horizontal, 6);
         title_row.set_halign(Align::Start);
         let title = Label::new(Some(&family.name));
-        title.add_css_class("llama-body");
+        title.add_css_class("llama-row-title");
         title.set_max_width_chars(20);
         title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        let separator = Label::new(Some("│"));
+        separator.add_css_class("llama-row-separator");
         let sizes_label = Label::new(Some(&sizes));
-        sizes_label.add_css_class("llama-caption");
+        sizes_label.add_css_class("llama-row-meta");
         sizes_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         title_row.append(&title);
+        title_row.append(&separator);
         title_row.append(&sizes_label);
         texts.append(&title_row);
 
         let description = Label::new(Some(&family.description));
-        description.add_css_class("llama-caption");
+        description.add_css_class("llama-row-description");
         description.set_halign(Align::Start);
-        description.set_max_width_chars(32);
+        description.set_max_width_chars(40);
         description.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         texts.append(&description);
 
@@ -1091,14 +1146,18 @@ impl LlamaFlyout {
         row.set_margin_bottom(2);
 
         let texts = Box::new(Orientation::Vertical, 0);
+        texts.set_hexpand(true);
         let title = Label::new(Some(&result.id));
-        title.add_css_class("llama-body");
-        title.set_max_width_chars(24);
+        title.add_css_class("llama-row-title");
+        title.set_max_width_chars(26);
+        title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        title.set_tooltip_text(Some(&result.id));
         let subtitle = Label::new(Some(&format!(
             "{} downloads · {} likes",
             result.downloads, result.likes
         )));
-        subtitle.add_css_class("llama-caption");
+        subtitle.add_css_class("llama-hub-meta");
+        subtitle.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         texts.append(&title);
         texts.append(&subtitle);
 
@@ -1130,9 +1189,12 @@ impl LlamaFlyout {
         row.set_margin_bottom(2);
 
         let texts = Box::new(Orientation::Vertical, 0);
+        texts.set_hexpand(true);
         let title = Label::new(Some(model_id));
-        title.add_css_class("llama-body");
-        title.set_max_width_chars(24);
+        title.add_css_class("llama-row-title");
+        title.set_max_width_chars(26);
+        title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        title.set_tooltip_text(Some(model_id));
         let subtitle_label = subtitle.label.clone();
         subtitle_label.add_css_class("llama-caption");
         if subtitle_label.text().is_empty() {

@@ -62,6 +62,18 @@ Legend: ✅ implemented · 🟨 in progress · ⬜ pending · ➖ platform equiv
 | Model brand names / display names | `common::brands` | 🟨 |
 | Installed models from the Hub cache | `catalog::fetch_local` | ✅ |
 | Installed / family / Hub row UI parity | `shell::views` (flyout rows) | ✅ |
+| Flyout sizing (Windows 420 width, macOS content-sized height) | `shell::ui::flyout` | ✅ |
+| Single-scroll model list + separate details scroller | `shell::ui::flyout` | ✅ |
+| Hub results viewport (190 DIP cap, reserved scrollbar gutter) | `shell::ui::flyout` | ✅ |
+
+The flyout keeps the Windows 420 px width and card language, but sizes its
+height to the content like the macOS menu: the featured/family list shows all
+rows at the default size, while a long installed library scrolls inside a
+screen-derived cap. The Hub results panel reserves its own 190 px scroll
+viewport (the Windows `HubResultsPanel` cap) and the window grows around it, so
+opening search never squeezes the model list. Details use a dedicated scroller
+instead of the outer card, which removes the nested-scrollbar behaviour of the
+first port.
 
 ## 3. Chat overlay and WebView
 

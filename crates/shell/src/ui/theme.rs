@@ -123,6 +123,52 @@ window.llama-flyout {
   border-radius: 4px;
 }
 
+.llama-logo-button {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 3px;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 4px;
+}
+
+.llama-logo-button:hover {
+  background-color: @llama-subtle;
+}
+
+.llama-installed-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: @llama-fg;
+}
+
+.llama-row-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: @llama-fg;
+}
+
+.llama-row-separator {
+  font-size: 12px;
+  color: @llama-fg-tertiary;
+}
+
+.llama-row-meta {
+  font-size: 12px;
+  color: @llama-fg-secondary;
+}
+
+.llama-row-description {
+  font-size: 11px;
+  color: @llama-fg-secondary;
+}
+
+.llama-hub-meta {
+  font-size: 11px;
+  color: @llama-fg-secondary;
+}
+
 .llama-chevron {
   color: @llama-fg-tertiary;
 }
@@ -234,6 +280,44 @@ window.llama-settings {
 
 .llama-card {
   padding: 14px 16px;
+}
+
+/* The flyout's card keeps the Windows 8x10 inner inset; the settings
+   windows use the roomier 16x14 above. */
+.llama-card.llama-flyout-card {
+  padding: 10px 8px;
+}
+
+/* Slim, quiet scrollbars: the models list and Hub results reserve a
+   gutter, so the thumb is styled to read as part of the card instead of
+   the stock desktop scrollbar. */
+scrollbar {
+  background: transparent;
+  border: none;
+}
+
+scrollbar.vertical {
+  min-width: 10px;
+}
+
+scrollbar.vertical trough {
+  background: transparent;
+  border: none;
+}
+
+scrollbar.vertical slider {
+  min-width: 6px;
+  min-height: 32px;
+  border-radius: 3px;
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
+scrollbar.vertical slider:hover {
+  background-color: rgba(255, 255, 255, 0.28);
+}
+
+scrollbar.vertical slider:active {
+  background-color: rgba(255, 255, 255, 0.36);
 }
 
 .llama-settings-footer {
