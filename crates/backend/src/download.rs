@@ -113,6 +113,7 @@ fn run_download(
     let sse = sse_agent
         .get(&format!("{base}/models/sse"))
         .set("Authorization", &bearer)
+        .set("User-Agent", llama_common::http_user_agent::value())
         .set("Accept", "text/event-stream")
         .call();
     let sse = match sse {
@@ -131,6 +132,7 @@ fn run_download(
     let post = post_agent
         .post(&format!("{base}/models"))
         .set("Authorization", &bearer)
+        .set("User-Agent", llama_common::http_user_agent::value())
         .set("Content-Type", "application/json")
         .send_string(&models::model_request_body(model_id, None));
     if let Err(error) = post {

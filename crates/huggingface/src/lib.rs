@@ -1,5 +1,6 @@
 //! Hugging Face Hub client for the Linux port.
 
+pub mod family;
 pub mod quant;
 
 use std::time::Duration;

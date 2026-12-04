@@ -61,6 +61,10 @@ pub fn chat_completion(
         .build()
         .post(&url)
         .set("Content-Type", "application/json")
+        .set(
+            "User-Agent",
+            llama_common::http_user_agent::value(),
+        )
         .set("Authorization", &format!("Bearer {}", config.api_key.as_deref().unwrap_or("")))
         .send_json(&payload)
         .map_err(|error| error.to_string())?;

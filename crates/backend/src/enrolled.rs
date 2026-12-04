@@ -138,6 +138,76 @@ pub fn scan(roots: &[String], exclude_under: &[String]) -> Vec<EnrolledModel> {
     name_and_order(by_path)
 }
 
+/// A cheap fingerprint of every GGUF file under `roots`: the sorted paths
+/// plus each file's length and modification time.
+///
+/// The shell polls this instead of holding an inotify watch, so the equivalent
+/// of the Windows `EnrolledFolderWatcher` works on filesystems without change
+/// notifications (SMB/NFS) too. Two equal fingerprints mean a recursive scan
+/// would return the same models.
+pub fn fingerprint(roots: &[String]) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    use std::time::UNIX_EPOCH;
+
+    let mut paths: Vec<PathBuf> = Vec::new();
+    let mut stack: Vec<PathBuf> = roots
+        .iter()
+        .filter(|root| !root.trim().is_empty())
+        .map(PathBuf::from)
+        .collect();
+
+    while let Some(dir) = stack.pop() {
+        if !dir.is_dir() {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            // Directory symlinks are skipped (no loops); file symlinks count.
+            if file_type.is_symlink() {
+                if path.is_file() && is_gguf_file(&path) {
+                    paths.push(path);
+                }
+                continue;
+            }
+            if file_type.is_dir() {
+                stack.push(path);
+            } else if is_gguf_file(&path) {
+                paths.push(path);
+            }
+        }
+    }
+    paths.sort();
+
+    let mut hasher = DefaultHasher::new();
+    for path in paths {
+        path.hash(&mut hasher);
+        if let Ok(metadata) = std::fs::metadata(&path) {
+            metadata.len().hash(&mut hasher);
+            let modified = metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0);
+            modified.hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+fn is_gguf_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("gguf"))
+}
+
 /// Whether a file is a main model (not a projector, draft head, or shard
 /// continuation).
 pub fn is_main_model_file(file_name: &str) -> bool {
@@ -361,5 +431,25 @@ mod tests {
     #[test]
     fn missing_roots_scan_to_empty() {
         assert!(scan(&["/nonexistent/llama-enrolled".to_string()], &[]).is_empty());
+    }
+
+    #[test]
+    fn fingerprint_tracks_gguf_changes_only() {
+        let root = PathBuf::from("/tmp/opencode/llama-enrolled-fingerprint");
+        let _ = std::fs::remove_dir_all(&root);
+        write(&root.join("a-Q4_K_M.gguf"), 10);
+        let roots = [root.to_string_lossy().into_owned()];
+        let first = fingerprint(&roots);
+        assert_eq!(first, fingerprint(&roots), "stable without changes");
+
+        write(&root.join("notes.txt"), 10);
+        assert_eq!(first, fingerprint(&roots), "non-GGUF files are ignored");
+
+        write(&root.join("b-Q8_0.gguf"), 10);
+        assert_ne!(first, fingerprint(&roots), "a new model changes it");
+
+        std::fs::remove_file(root.join("b-Q8_0.gguf")).expect("remove");
+        assert_eq!(first, fingerprint(&roots), "removal returns to the old state");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

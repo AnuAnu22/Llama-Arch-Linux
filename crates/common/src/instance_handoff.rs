@@ -271,16 +271,16 @@ pub fn signal() {
 }
 
 /// Binds the per-session listener socket, replacing a stale one. The caller
-/// owns the returned socket and should poll it on a background thread.
+/// owns the returned socket and consumes it on a background thread. The
+/// socket stays blocking: an idle listener must not spin, and every wake
+/// datagram is a cheap wake-up either way.
 pub fn listen() -> std::io::Result<std::os::unix::net::UnixDatagram> {
     let path = socket_path();
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let _ = std::fs::remove_file(&path);
-    let socket = std::os::unix::net::UnixDatagram::bind(&path)?;
-    socket.set_nonblocking(true)?;
-    Ok(socket)
+    std::os::unix::net::UnixDatagram::bind(&path)
 }
 
 /// Flushes the pending request and signals — the second-instance entry point.

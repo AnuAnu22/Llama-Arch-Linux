@@ -59,12 +59,22 @@ enum StartupEvent {
         skip: usize,
         result: Result<Vec<HubSearchResult>, llama_huggingface::HubError>,
     },
-    /// A newer app release exists on GitHub; the tag is surfaced to the user.
-    Update { tag: String },
+    /// A newer app release exists on GitHub; the tag and release page are
+    /// surfaced in the flyout banner and a desktop notification.
+    Update { tag: String, url: String },
     /// A deep-link install resolved to a concrete build; start that download.
     InstallPicked { model_id: String },
     /// A deep-link install failed; the text is surfaced to the user.
     InstallFailed(String),
+    /// The running server's model snapshot changed (the always-on poller).
+    ModelsPolled(Vec<llama_backend::models::ServerModel>),
+    /// A settled enrolled-folder change; the pump rewrites the preset and
+    /// asks the server to re-scan.
+    EnrolledChanged,
+    /// An enrolled folder changed and the preset was rewritten. `Some(list)`
+    /// carries the reloaded models when the server was running; `None` means
+    /// nothing needed reloading.
+    EnrolledReloaded(Option<Result<Vec<llama_backend::models::ServerModel>, String>>),
 }
 
 /// Run the GTK application: provision llama.cpp if needed, then host the
@@ -80,14 +90,29 @@ pub fn run() -> glib::ExitCode {
         return glib::ExitCode::SUCCESS;
     }
 
-    // First instance: own the handoff listener and consume activations.
-    let (handoff_sender, _handoff_receiver) = mpsc::channel::<HandoffRequest>();
+    // First instance: own the handoff listener and consume activations. The
+    // launch arguments are stashed before the listener starts so an "Open
+    // With" or `llama://` activation that started this very process is
+    // consumed exactly like a second-instance one.
+    let launch_request = handoff::request_from_args();
+    if launch_request.kind != HandoffKind::None {
+        let _ = llama_common::instance_handoff::submit(&launch_request);
+    }
+    let (handoff_sender, handoff_receiver) = mpsc::channel::<HandoffRequest>();
     handoff::start_listener(handoff_sender);
+    let handoff_receiver_slot = Rc::new(RefCell::new(Some(handoff_receiver)));
     // Launcher entry + llama:// association + hicolor icon. Best effort, and
     // needed before the GlobalShortcuts portal can identify the app.
     let _ = crate::desktop_entry::install();
 
-    let settings = Settings::load(&settings_root());
+    // A generated API key must become durable before the server is launched
+    // against it, or every restart mints a new one and the previous secret
+    // cannot be shared/copied by the user.
+    let mut settings = Settings::load(&settings_root());
+    let minted_api_key = ensure_server_api_key(&mut settings);
+    if minted_api_key {
+        let _ = settings.save(&settings_root());
+    }
     let preset_file = write_preset_file(&settings);
     let config = server_config(&settings, preset_file);
     let state = Arc::new(FlyoutState::new(settings.clone(), config));
@@ -118,11 +143,14 @@ pub fn run() -> glib::ExitCode {
         let slot: Rc<RefCell<Option<Rc<LlamaFlyout>>>> = Rc::new(RefCell::new(None));
         let cpp_version: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
         let pending_model_path: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+        let pending_image_path: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
 
         let (sender, receiver) = mpsc::channel();
-        let (handoff_sender, handoff_receiver) = mpsc::channel::<HandoffRequest>();
+        let handoff_receiver = handoff_receiver_slot
+            .borrow_mut()
+            .take()
+            .expect("the handoff listener is started once");
         let handoff_slot: Rc<Receiver<HandoffRequest>> = Rc::new(handoff_receiver);
-        handoff::start_listener(handoff_sender);
 
         // The chat overlay is created (and prewarmed) before anything can
         // summon it, mirroring the Windows `_overlay = new OverlayWindow()`.
@@ -140,11 +168,17 @@ pub fn run() -> glib::ExitCode {
             let state = state.clone();
             let overlay = overlay.clone();
             let sender = sender.clone();
+            let flylet_weak = Rc::downgrade(&slot);
             let save: crate::ui::settings_window::SaveHandler = Rc::new(move |settings| {
                 let restarted = apply_settings(&state, &overlay, settings)?;
                 if restarted {
                     let config = state.server.borrow().config().clone();
                     spawn_health_probe(sender.clone(), config);
+                }
+                // The footer's API-key lock tracks the (possibly freshly
+                // minted) key the server now runs with.
+                if let Some(flylet) = flylet_weak.upgrade().and_then(|weak| weak.borrow().clone()) {
+                    flylet.update_api_key(&state.settings.borrow().clone());
                 }
                 Ok(())
             });
@@ -242,6 +276,24 @@ pub fn run() -> glib::ExitCode {
             })
         };
 
+        let pause = {
+            let weak = Rc::downgrade(&slot);
+            Rc::new(move |model_id: &str| {
+                if let Some(flyout) = upgrade(&weak) {
+                    flyout.pause_download_action(model_id);
+                }
+            })
+        };
+
+        let cancel = {
+            let weak = Rc::downgrade(&slot);
+            Rc::new(move |model_id: &str| {
+                if let Some(flyout) = upgrade(&weak) {
+                    flyout.cancel_download_action(model_id);
+                }
+            })
+        };
+
         let details = {
             let weak = Rc::downgrade(&slot);
             Rc::new(move |key: &str| {
@@ -335,6 +387,8 @@ pub fn run() -> glib::ExitCode {
             unload,
             load,
             download,
+            pause,
+            cancel,
             details,
             retry_catalog,
             delete,
@@ -352,6 +406,11 @@ pub fn run() -> glib::ExitCode {
         // the pump keeps the Start/Stop menu live without touching GTK from
         // the tray thread.
         let running = Arc::new(AtomicBool::new(false));
+        spawn_models_supervisor(
+            sender.clone(),
+            state.poll_config.clone(),
+            running.clone(),
+        );
         let (tray_sender, tray_receiver) = mpsc::channel();
         let tray = crate::tray::spawn(
             tray_sender,
@@ -377,6 +436,7 @@ pub fn run() -> glib::ExitCode {
             if let Some(update) = llama_common::update_checker::get_latest_update(current) {
                 let _ = update_sender.send(StartupEvent::Update {
                     tag: update.tag.clone(),
+                    url: update.release_page_url.to_string(),
                 });
             }
         });
@@ -390,6 +450,7 @@ pub fn run() -> glib::ExitCode {
             .then_some(settings_for_activate.hugging_face_token.clone()),
         );
         spawn_provisioning(sender.clone(), &settings_for_activate);
+        spawn_enrolled_watch(sender.clone(), state.enrolled_roots.clone());
         spawn_ui_pump(UiPump {
             receiver,
             sender,
@@ -408,6 +469,7 @@ pub fn run() -> glib::ExitCode {
             hub_generation,
             handoff: handoff_slot,
             pending_model_path,
+            pending_image_path,
         });
     });
 
@@ -455,6 +517,19 @@ fn upgrade(
     weak.upgrade().and_then(|slot| slot.borrow().clone())
 }
 
+/// Mints (and persists) a server API key when the user enabled one and none
+/// is stored yet; returns whether the key was minted. Without persistence
+/// every restart would mint a fresh key, leaving the previous secret
+/// uncopyable and the server unable to serve a key the user can see.
+fn ensure_server_api_key(settings: &mut Settings) -> bool {
+    if settings.require_server_api_key && settings.server_api_key.trim().is_empty() {
+        settings.server_api_key = llama_common::server_auth::generate_api_key();
+        true
+    } else {
+        false
+    }
+}
+
 /// Persists settings, rebuilds the server configuration, and restarts the
 /// managed server when it was healthy. Returns whether a restart happened.
 fn apply_settings(
@@ -463,15 +538,26 @@ fn apply_settings(
     settings: &Settings,
 ) -> Result<bool, String> {
     let root = settings_root();
-    if !settings.save(&root) {
-        return Err("Could not write settings.json".to_string());
+    // A freshly enabled API-key requirement mints (and persists) a key so the
+    // running server can be handed it and the user can copy it from the footer.
+    let mut effective = settings.clone();
+    if ensure_server_api_key(&mut effective) {
+        let _ = effective.save(&root);
     }
 
     let was_running = state.server.borrow().is_healthy();
-    let preset = write_preset_file(settings);
-    let config = server_config(settings, preset);
+    let preset = write_preset_file(&effective);
+    let config = server_config(&effective, preset);
 
-    *state.settings.borrow_mut() = settings.clone();
+    *state.settings.borrow_mut() = effective.clone();
+    // Keep the folder watcher pointed at the current enrolment.
+    if let Ok(mut roots) = state.enrolled_roots.lock() {
+        *roots = effective.model_folders.clone();
+    }
+    // Keep the `/models` supervisor pointed at the new endpoint/config.
+    if let Ok(mut poll_config) = state.poll_config.lock() {
+        *poll_config = config.clone();
+    }
     {
         let mut runtime = state.server.borrow_mut();
         runtime.set_config(config);
@@ -495,6 +581,91 @@ fn apply_settings(
 
     overlay.set_base_url(chat_url(settings.server_port, &settings.listen_address));
     Ok(was_running)
+}
+
+/// Polls the running server's `/models` and reports changes only, mirroring
+/// the Windows supervisor's change-gated publish. Fast (500 ms) while the list
+/// is changing, settling to 2 s once it is static; idles while stopped.
+fn spawn_models_supervisor(
+    sender: Sender<StartupEvent>,
+    config: Arc<std::sync::Mutex<LlamaServerConfig>>,
+    running: Arc<AtomicBool>,
+) {
+    std::thread::spawn(move || {
+        let mut previous: Option<Vec<llama_backend::models::ServerModel>> = None;
+        loop {
+            // Reset after a stop so the next start publishes a fresh list.
+            if !running.load(Ordering::Relaxed) {
+                previous = None;
+                std::thread::sleep(Duration::from_millis(500));
+                continue;
+            }
+            let config = match config.lock() {
+                Ok(config) => config.clone(),
+                Err(_) => {
+                    std::thread::sleep(Duration::from_secs(2));
+                    continue;
+                }
+            };
+            match llama_backend::models::list_models(&config, false) {
+                Ok(models) => {
+                    if !llama_backend::snapshot::snapshots_equal(previous.as_deref(), &models) {
+                        let changed = previous.is_some();
+                        previous = Some(models.clone());
+                        let _ = sender.send(StartupEvent::ModelsPolled(models));
+                        std::thread::sleep(if changed {
+                            Duration::from_millis(500)
+                        } else {
+                            Duration::from_secs(2)
+                        });
+                        continue;
+                    }
+                }
+                // A failed fetch is transient; the health probe owns the
+                // stopped/running transition. Avoid a busy retry loop.
+                Err(_) => {}
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    });
+}
+
+/// Polls the enrolled folders for GGUF changes and reports a settled change —
+/// the Linux equivalent of the Windows `EnrolledFolderWatcher`. Polling (over
+/// an inotify watch) keeps this dependency-free and still covers network
+/// shares whose change notifications never fire.
+fn spawn_enrolled_watch(
+    sender: Sender<StartupEvent>,
+    roots: Arc<std::sync::Mutex<Vec<String>>>,
+) {
+    const POLL: Duration = Duration::from_secs(2);
+    std::thread::spawn(move || {
+        let snapshot = || {
+            roots
+                .lock()
+                .map(|roots| roots.clone())
+                .unwrap_or_default()
+        };
+        let mut committed = llama_backend::enrolled::fingerprint(&snapshot());
+        let mut pending: Option<u64> = None;
+        loop {
+            std::thread::sleep(POLL);
+            let current = llama_backend::enrolled::fingerprint(&snapshot());
+            if current == committed {
+                pending = None;
+                continue;
+            }
+            // One quiet poll before firing: a bulk copy/delete becomes one
+            // reload instead of an event storm (the Windows quiet period).
+            if pending == Some(current) {
+                committed = current;
+                pending = None;
+                let _ = sender.send(StartupEvent::EnrolledChanged);
+            } else {
+                pending = Some(current);
+            }
+        }
+    });
 }
 
 /// Installs or locates llama.cpp on a worker thread, reporting every step.
@@ -550,6 +721,8 @@ struct UiPump {
     handoff: Rc<Receiver<HandoffRequest>>,
     /// A model file handed over while the server was still starting.
     pending_model_path: Rc<RefCell<Option<String>>>,
+    /// A shared image waiting for an image-capable model to be loaded.
+    pending_image_path: Rc<RefCell<Option<String>>>,
 }
 
 /// Drains startup, download, tray, and hotkey events on the GTK main loop.
@@ -572,6 +745,7 @@ fn spawn_ui_pump(pump: UiPump) {
         hub_generation,
         handoff,
         pending_model_path,
+        pending_image_path,
     } = pump;
 
     glib::timeout_add_local(Duration::from_millis(100), move || {
@@ -615,6 +789,14 @@ fn spawn_ui_pump(pump: UiPump) {
                     state.server.borrow_mut().stop();
                     app.quit();
                 }
+            }
+        }
+
+        if let Some(path) = pending_image_path.borrow().clone() {
+            let model_id = state.loaded_model_id();
+            if model_supports_image(&state, model_id.as_deref()) {
+                pending_image_path.borrow_mut().take();
+                overlay.summon_with_image(model_id.as_deref(), &path);
             }
         }
 
@@ -699,7 +881,24 @@ fn spawn_ui_pump(pump: UiPump) {
                     });
                 }
                 HandoffKind::None => {}
-                HandoffKind::Image => {}
+                HandoffKind::Image => {
+                    let path = request.model_path.clone().unwrap_or_default();
+                    if !llama_common::shared_image::is_image_path(Some(&path)) {
+                        eprintln!("handoff: ignoring unsupported image {path}");
+                        continue;
+                    }
+                    let model_id = state.loaded_model_id();
+                    if model_supports_image(&state, model_id.as_deref()) {
+                        overlay.summon_with_image(model_id.as_deref(), &path);
+                    } else {
+                        pending_image_path.borrow_mut().replace(path);
+                        notify(
+                            &app,
+                            "Waiting for an image-capable model",
+                            "The shared image will attach once a model that supports images is loaded - pick one in the chat.",
+                        );
+                    }
+                }
             }
         }
 
@@ -750,6 +949,7 @@ fn spawn_ui_pump(pump: UiPump) {
                     running.store(true, Ordering::Relaxed);
                     flyout.set_browse_status(false, "");
                     flyout.update_status("running", cpp_version.borrow().as_deref());
+                    flyout.update_api_key(&state.settings.borrow().clone());
                     let binary = state.server.borrow().config().binary.clone();
                     spawn_device_probe(sender.clone(), binary);
                     match state.sync_installed() {
@@ -796,10 +996,57 @@ fn spawn_ui_pump(pump: UiPump) {
                     }
                 },
                 StartupEvent::Devices(devices) => {
+                    flyout.update_devices(&devices);
                     *state.devices.borrow_mut() = devices;
                 }
-                StartupEvent::Update { tag } => {
-                    notify(&app, "Llama update available", &format!("Version {tag} is out - see the release notes."));
+                StartupEvent::Update { tag, url } => {
+                    flyout.show_update(&tag, &url);
+                    notify(
+                        &app,
+                        "Llama update available",
+                        &format!("Version {tag} is out - see the release notes."),
+                    );
+                }
+                StartupEvent::ModelsPolled(models) => {
+                    *state.installed.borrow_mut() =
+                        models.into_iter().map(crate::ui::state::InstalledModel::from).collect();
+                    flyout.refresh_installed();
+                }
+                StartupEvent::EnrolledChanged => {
+                    let settings = state.settings.borrow().clone();
+                    let config = state.server.borrow().config().clone();
+                    let server_running = running.load(Ordering::Relaxed);
+                    let sender = sender.clone();
+                    std::thread::spawn(move || {
+                        // Re-render the preset first: the server reads this
+                        // file when the reload request lands.
+                        let _ = write_preset_file(&settings);
+                        if !server_running {
+                            let _ = sender.send(StartupEvent::EnrolledReloaded(None));
+                            return;
+                        }
+                        let result =
+                            llama_backend::models::list_models(&config, true);
+                        let _ =
+                            sender.send(StartupEvent::EnrolledReloaded(Some(result)));
+                    });
+                }
+                StartupEvent::EnrolledReloaded(result) => {
+                    let Some(result) = result else {
+                        continue;
+                    };
+                    match result {
+                        Ok(models) => {
+                            *state.installed.borrow_mut() = models
+                                .into_iter()
+                                .map(crate::ui::state::InstalledModel::from)
+                                .collect();
+                            flyout.refresh_installed();
+                        }
+                        Err(error) => {
+                            eprintln!("enrolled-folder refresh failed: {error}");
+                        }
+                    }
                 }
                 StartupEvent::InstallPicked { model_id } => {
                     state.start_download(model_id, None);
@@ -898,6 +1145,24 @@ fn spawn_device_probe(sender: Sender<StartupEvent>, binary: std::path::PathBuf) 
             let _ = sender.send(StartupEvent::Devices(probe.devices));
         }
     });
+}
+
+/// Whether the currently loaded model accepts image inputs.
+fn model_supports_image(state: &FlyoutState, model_id: Option<&str>) -> bool {
+    let Some(model_id) = model_id else {
+        return false;
+    };
+    state
+        .installed
+        .borrow()
+        .iter()
+        .find(|model| model.id == model_id)
+        .is_some_and(|model| {
+            model
+                .input_modalities
+                .iter()
+                .any(|modality| modality.eq_ignore_ascii_case("image"))
+        })
 }
 
 /// Sends a desktop notification through the application's notification id.
@@ -1001,6 +1266,11 @@ pub(crate) fn server_config(
         idle_unload_seconds: settings.idle_unload_seconds,
         max_loaded_models: settings.max_loaded_models,
         models_dir: Some(llama_common::paths::models_dir()),
+        cache_directory: if settings.cache_directory.trim().is_empty() {
+            None
+        } else {
+            Some(std::path::PathBuf::from(&settings.cache_directory))
+        },
     }
 }
 

@@ -36,6 +36,7 @@ fn config() -> LlamaServerConfig {
         idle_unload_seconds: -1,
         max_loaded_models: 0,
         models_dir: None,
+        cache_directory: None,
     }
 }
 

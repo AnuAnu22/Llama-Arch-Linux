@@ -1020,6 +1020,7 @@ dependencies = [
 name = "llama-shell"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "gtk4",
  "ksni",
  "libloading",
@@ -1028,6 +1029,7 @@ dependencies = [
  "llama-common",
  "llama-huggingface",
  "serde_json",
+ "url",
  "webkit6",
 ]
 

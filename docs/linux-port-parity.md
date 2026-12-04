@@ -40,7 +40,7 @@ Legend: ✅ implemented · 🟨 in progress · ⬜ pending · ➖ platform equiv
 | Failure tails, status derivation, PID file | `backend::LlamaServer` | ✅ |
 | Chat completions + SSE event parsing | `backend::client`, `backend::sse` | ✅ |
 | Live spawn/health/stop integration test | `crates/backend/tests/live_server.rs` | ✅ |
-| Snapshot/equality + schema tests | `backend::snapshot` | ⬜ |
+| Snapshot/equality + schema tests | `backend::snapshot` | ✅ |
 
 ## 2. Models, catalogue, Hugging Face
 
@@ -50,17 +50,18 @@ Legend: ✅ implemented · 🟨 in progress · ⬜ pending · ➖ platform equiv
 | Microsoft Aion catalogue supplement (genuinely missing in baseline) | `catalog::aion` | ✅ |
 | Hub search / pagination / failure classification | `huggingface::HubClient` | ✅ |
 | Repository file listing + GGUF selection | `huggingface::repo` | ✅ |
-| Model family metadata | `huggingface::family` | ⬜ |
-| Download with progress, speed, ETA, pause/resume/cancel | `backend::download` | 🟨 |
+| Model family metadata | `huggingface::family` | ✅ |
+| Download with progress, speed, ETA, pause/resume/cancel | `backend::download` | ✅ |
 | Download failure classification | `common::download_failure` | ✅ |
 | Model load / unload / delete | `backend::models` + `backend::manager` | ✅ |
 | Local import (Open With, share, managed, install, enrolled folders) | `backend::local_import` | ✅ |
-| Enrolled folder scan + watch | `backend::enrolled` | ⬜ |
+| Enrolled folder scan + watch | `backend::enrolled` | ✅ |
 | Memory fit + context memory estimate | `backend::memory` | ✅ |
 | Hardware fit heuristic (Fit / Might / NoWay) | `backend::fit` | ✅ |
 | Per-model context/quantization options subrow (genuinely missing in baseline) | `shell::views::model_options` | ✅ |
-| Model brand names / display names | `common::brands` | 🟨 |
+| Model brand names / display names | `common::brands` | ✅ |
 | Installed models from the Hub cache | `catalog::fetch_local` | ✅ |
+| Managed-server cache wiring (`HF_HUB_CACHE` → `cache_directory`) | `backend::LlamaServerConfig::cache_directory` | ✅ |
 | Installed / family / Hub row UI parity | `shell::views` (flyout rows) | ✅ |
 | Flyout sizing (Windows 420 width, macOS content-sized height) | `shell::ui::flyout` | ✅ |
 | Single-scroll model list + separate details scroller | `shell::ui::flyout` | ✅ |
@@ -83,8 +84,8 @@ first port.
 | Load managed server chat URL | `shell::window` | ✅ |
 | Alt+Space global hotkey summon/dismiss | `shell::hotkey` (GlobalShortcuts portal) | ✅ |
 | Esc dismiss, hide-not-close, prewarm | `shell::overlay` (WebKit) | ✅ |
-| Refresh semantics / monitor pin | `shell::overlay` | 🟨 |
-| WebView origin policy | `common::web_origin` | 🟨 |
+| Refresh semantics / monitor pin | `shell::overlay` | ✅ |
+| WebView origin policy | `common::web_origin` | ✅ |
 | Chat round-trip through managed server | verified via `/v1/chat/completions` | ✅ |
 
 ## 4. Tray, notifications, settings
@@ -99,8 +100,9 @@ first port.
 | Startup autostart entry | `shell::autostart` | ✅ |
 | Logging + sanitization | `common::log` | ✅ |
 | Update checker | `common::update_checker` | ✅ |
-| Secret storage via keyring | `common::secrets` | 🟨 |
-| User-agent policy | `common::user_agent` | 🟨 |
+| Secret storage via keyring | `common::secrets` | ✅ (AES-256-GCM per-user key; DPAPI equivalent) |
+| User-agent policy | `common::user_agent` | ✅ (every HTTP client, incl. the local server) |
+| Footer device indicator + API-key lock | `shell::ui::flyout` | ✅ (GPU/CPU chip + lock → clipboard copy) |
 
 ## 5. Deep links, handoff, single instance
 

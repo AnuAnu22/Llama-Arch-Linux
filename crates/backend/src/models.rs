@@ -232,6 +232,7 @@ fn get_text(config: &LlamaServerConfig, path: &str) -> Result<String, String> {
     let response = agent()
         .get(&url)
         .set("Authorization", &bearer(config))
+        .set("User-Agent", llama_common::http_user_agent::value())
         .set("Accept", "application/json")
         .call()
         .map_err(|error| error.to_string())?;
@@ -249,6 +250,7 @@ fn post_ok(config: &LlamaServerConfig, path: &str, body: &str) -> Result<(), Str
     let response = agent()
         .post(&url)
         .set("Authorization", &bearer(config))
+        .set("User-Agent", llama_common::http_user_agent::value())
         .set("Content-Type", "application/json")
         .send_string(body)
         .map_err(|error| error.to_string())?;

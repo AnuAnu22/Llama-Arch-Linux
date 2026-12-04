@@ -27,14 +27,13 @@ const BRAND: &[(&str, &[u8])] = &[
 ];
 
 /// Whether the dark-background brand marks should be used.
+///
+/// The flyout is a fixed dark surface (see `ui::theme`), so the
+/// light-on-transparent marks are always the correct variant. Keying this off
+/// the GTK theme name inverted the choice on dark desktops: a "Breeze Dark"
+/// session would ask for the dark-ink variants and draw them on the dark card.
 pub fn dark_theme() -> bool {
-    static DARK: OnceLock<bool> = OnceLock::new();
-    *DARK.get_or_init(|| {
-        let settings = gtk4::Settings::default().expect("GTK settings");
-        let name = settings.gtk_theme_name().unwrap_or_default().to_string();
-        let lower = name.to_ascii_lowercase();
-        !lower.contains("dark") && !lower.contains("midnight") && !lower.contains("black")
-    })
+    true
 }
 
 /// The brand-mark key for the llama mark in the current theme.

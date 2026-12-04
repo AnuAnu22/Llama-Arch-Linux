@@ -264,7 +264,11 @@ pub fn fetch_install_script() -> Result<(Vec<u8>, String), String> {
         .timeout(std::time::Duration::from_secs(60))
         .build();
 
-    let response = match agent.get(INSTALL_URL).call() {
+    let response = match agent
+        .get(INSTALL_URL)
+        .set("User-Agent", llama_common::http_user_agent::value())
+        .call()
+    {
         Ok(response) => response,
         Err(ureq::Error::Status(status, _)) => {
             return Err(format!("installer fetch refused the request (HTTP {status})"));

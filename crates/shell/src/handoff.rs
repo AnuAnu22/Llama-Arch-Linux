@@ -49,11 +49,17 @@ pub fn start_listener(sender: mpsc::Sender<HandoffRequest>) -> std::thread::Join
     std::thread::Builder::new()
         .name("llama-handoff".to_string())
         .spawn(move || {
-            let _ = sender.send(instance_handoff::try_consume());
+            // Only real requests cross the channel: a wake datagram (or the
+            // `listener_alive` probe) usually carries no pending request, and
+            // forwarding those `None` values in a loop would flood the UI
+            // pump. `recv` blocks, so an idle listener costs nothing.
             let mut buffer = [0u8; 64];
             loop {
                 let _ = socket.recv(&mut buffer);
-                let _ = sender.send(instance_handoff::try_consume());
+                let request = instance_handoff::try_consume();
+                if request.kind != HandoffKind::None {
+                    let _ = sender.send(request);
+                }
             }
         })
         .expect("spawn llama-handoff thread")

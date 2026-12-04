@@ -47,6 +47,37 @@ window.llama-flyout {
   color: @llama-fg-tertiary;
 }
 
+/* The Windows soft-amber update strip above the models card. */
+.llama-update-banner {
+  background-color: rgba(210, 153, 34, 0.14);
+  border: 1px solid rgba(210, 153, 34, 0.42);
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+
+.llama-update-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #E3B341;
+}
+
+.llama-preflight {
+  color: @llama-amber;
+}
+
+.llama-update-link {
+  font-size: 11px;
+  color: @llama-link;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0 2px;
+}
+
+.llama-update-link:hover {
+  text-decoration: underline;
+}
+
 .llama-chip {
   font-size: 10px;
   color: @llama-fg-secondary;
@@ -193,6 +224,14 @@ window.llama-flyout {
 .llama-fit-no {
   color: #ffffff;
   background-color: @llama-danger;
+}
+
+.llama-device-indicator-gpu {
+  color: @llama-link;
+}
+
+.llama-device-indicator-cpu {
+  color: @llama-muted;
 }
 
 .llama-icon-button {

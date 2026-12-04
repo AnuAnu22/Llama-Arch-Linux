@@ -1,7 +1,7 @@
 //! Native GTK4 tray flyout mirroring the Windows `MainWindow`: brand header,
 //! models card (installed rows / browse families / details), Hub search, footer.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -77,10 +77,22 @@ pub struct LlamaFlyout {
     pub hub_status_text: Label,
     pub hub_status_ring: Spinner,
     pub hub_close_button: Button,
+    /// The soft-amber "update available" banner above the models card.
+    pub update_banner: Box,
+    pub update_label: Label,
+    pub update_url: Rc<RefCell<String>>,
     pub footer: Box,
     pub status_dot: DrawingArea,
     pub version_label: Label,
     pub relaunch_button: Button,
+    /// Footer device indicator: GPU card glyph when the probe found an
+    /// accelerator, CPU chip when it ran without one, nothing when it never
+    /// ran.
+    pub device_indicator: Image,
+    /// Footer API-key lock: closed while the server requires a key, open
+    /// otherwise. Clicking copies the key to the clipboard.
+    pub api_key_button: Button,
+    pub api_key_label: Label,
     pub details_host: Box,
     pub details_scrolled: ScrolledWindow,
     pub details_title: Label,
@@ -99,6 +111,8 @@ pub struct LlamaFlyout {
     pub unload_handler: UnloadHandler,
     pub load_handler: LoadHandler,
     pub download_handler: DownloadHandler,
+    pub pause_handler: DownloadHandler,
+    pub cancel_handler: DownloadHandler,
     pub details_handler: DetailsHandler,
     pub retry_handler: RetryHandler,
     pub delete_handler: DeleteHandler,
@@ -117,6 +131,8 @@ impl LlamaFlyout {
         unload_handler: UnloadHandler,
         load_handler: LoadHandler,
         download_handler: DownloadHandler,
+        pause_handler: DownloadHandler,
+        cancel_handler: DownloadHandler,
         details_handler: DetailsHandler,
         retry_handler: RetryHandler,
         delete_handler: DeleteHandler,
@@ -432,6 +448,43 @@ impl LlamaFlyout {
         hub.set_margin_start(16);
         hub.set_margin_end(16);
 
+        // ---- Update banner: the Windows "update available" strip, shown only
+        // when GitHub reports a release newer than the running version.
+        let update_banner = Box::new(Orientation::Horizontal, 8);
+        update_banner.add_css_class("llama-update-banner");
+        update_banner.set_visible(false);
+        update_banner.set_margin_start(16);
+        update_banner.set_margin_end(16);
+        update_banner.set_margin_bottom(8);
+        let update_icon = Image::from_icon_name("software-update-available-symbolic");
+        update_icon.set_pixel_size(16);
+        update_icon.set_valign(Align::Center);
+        let update_label = Label::new(None);
+        update_label.set_xalign(0.0);
+        update_label.set_hexpand(true);
+        update_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        update_label.add_css_class("llama-update-label");
+        let update_open = Button::with_label("Release notes");
+        update_open.add_css_class("llama-update-link");
+        update_open.set_valign(Align::Center);
+        let update_url: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+        {
+            let update_url = update_url.clone();
+            update_open.connect_clicked(move |_| {
+                let url = update_url.borrow().clone();
+                if url.is_empty() {
+                    return;
+                }
+                let _ = gio::AppInfo::launch_default_for_uri(
+                    &url,
+                    None::<&gio::AppLaunchContext>,
+                );
+            });
+        }
+        update_banner.append(&update_icon);
+        update_banner.append(&update_label);
+        update_banner.append(&update_open);
+
         // ---- Footer.
         let status_dot = DrawingArea::new();
         status_dot.set_size_request(8, 8);
@@ -451,10 +504,42 @@ impl LlamaFlyout {
             callback(&FlyoutCommand::Relaunch);
         });
 
+        let device_indicator = Image::from_icon_name("video-card-symbolic");
+        device_indicator.add_css_class("llama-device-indicator");
+        device_indicator.set_visible(false);
+        device_indicator.set_tooltip_text(Some("Probing for GPU acceleration…"));
+
+        let api_key_label = Label::new(None);
+        api_key_label.add_css_class("llama-caption");
+        api_key_label.set_visible(false);
+        let api_key_for_copy = state.clone();
+        let api_key_button = Button::new();
+        api_key_button.set_icon_name("system-lock-screen-symbolic");
+        api_key_button.add_css_class("llama-icon-button");
+        api_key_button.set_valign(Align::Center);
+        api_key_button.set_tooltip_text(Some("Copy the server API key to the clipboard"));
+        {
+            let api_key_for_copy = api_key_for_copy.clone();
+            let label_for_flash = api_key_label.clone();
+            let window_for_copy = window.clone();
+            api_key_button.connect_clicked(move |_| {
+                let key = api_key_for_copy.settings.borrow().server_api_key.clone();
+                let copied = crate::ui::flyout::copy_to_clipboard(&window_for_copy.upcast_ref::<gtk4::Widget>(), &key);
+                label_for_flash.set_text(if copied { "Copied!" } else { "" });
+                let label_for_flash = label_for_flash.clone();
+                glib::timeout_add_local_once(Duration::from_millis(1500), move || {
+                    label_for_flash.set_text("");
+                });
+            });
+        }
+
         let footer = Box::new(Orientation::Horizontal, 6);
         footer.append(&status_dot);
         footer.append(&version_label);
         footer.append(&relaunch_button);
+        footer.append(&device_indicator);
+        footer.append(&api_key_button);
+        footer.append(&api_key_label);
         footer.set_margin_top(8);
         footer.set_margin_bottom(10);
         footer.set_margin_start(16);
@@ -466,6 +551,7 @@ impl LlamaFlyout {
         root.add_css_class("llama-surface");
         root.append(&header);
         root.append(&divider);
+        root.append(&update_banner);
         root.append(&card);
         root.append(&hub);
         root.append(&footer);
@@ -499,10 +585,16 @@ impl LlamaFlyout {
             hub_status_text,
             hub_status_ring,
             hub_close_button,
+            update_banner,
+            update_label,
+            update_url,
             footer,
             status_dot,
             version_label,
             relaunch_button,
+            device_indicator,
+            api_key_button,
+            api_key_label,
             details_host,
             details_scrolled,
             details_title,
@@ -517,6 +609,8 @@ impl LlamaFlyout {
             unload_handler,
             load_handler,
             download_handler,
+            pause_handler,
+            cancel_handler,
             details_handler,
             retry_handler,
             delete_handler,
@@ -664,6 +758,14 @@ impl LlamaFlyout {
     // Status surfaces
     // ------------------------------------------------------------------
 
+    /// Shows the in-app update strip (Windows `UpdateBanner`) with a link to
+    /// the release page.
+    pub fn show_update(&self, tag: &str, url: &str) {
+        self.update_label.set_text(&format!("Version {tag} is available"));
+        *self.update_url.borrow_mut() = url.to_string();
+        self.update_banner.set_visible(true);
+    }
+
     pub fn update_status(&self, status: &str, cpp_version: Option<&str>) {
         let css_class = match status {
             "running" => "llama-dot-green",
@@ -685,6 +787,61 @@ impl LlamaFlyout {
             env!("CARGO_PKG_VERSION"),
             cpp_version.unwrap_or("unknown")
         ));
+    }
+
+    /// Maps the `--list-devices` probe onto the footer's device indicator:
+    /// the GPU card glyph when an accelerator was found, the CPU chip when the
+    /// probe ran without one, nothing when it never did. Mirrors the Windows
+    /// `DeviceStatusPresentation`.
+    pub fn update_devices(&self, devices: &[llama_backend::memory::LlamaDevice]) {
+        let gpu = devices
+            .iter()
+            .find(|device| device.kind != llama_backend::memory::DeviceKind::Cpu);
+        if let Some(gpu) = gpu {
+            self.device_indicator.set_visible(true);
+            self.device_indicator.set_icon_name(Some("video-card-symbolic"));
+            self.device_indicator
+                .remove_css_class("llama-device-indicator-cpu");
+            self.device_indicator
+                .add_css_class("llama-device-indicator-gpu");
+            self.device_indicator
+                .set_tooltip_text(Some(&format!("GPU acceleration available: {} ({} free)",
+                    gpu.name,
+                    llama_backend::memory::format_bytes(gpu.free_bytes))));
+        } else if !devices.is_empty() {
+            self.device_indicator.set_visible(true);
+            self.device_indicator.set_icon_name(Some("cpu-symbolic"));
+            self.device_indicator
+                .remove_css_class("llama-device-indicator-gpu");
+            self.device_indicator
+                .add_css_class("llama-device-indicator-cpu");
+            self.device_indicator.set_tooltip_text(Some(
+                "No accelerator detected — models run on the CPU",
+            ));
+        } else {
+            self.device_indicator.set_visible(false);
+        }
+    }
+
+    /// Shows the server API-key lock state in the footer (Windows
+    /// `ApiKeyLockButton`): closed while the server requires a key, open
+    /// otherwise, and click-to-copy with a "Copied!" flash.
+    pub fn update_api_key(&self, settings: &crate::settings::Settings) {
+        let listen = settings.listen_address.trim();
+        let required =
+            llama_common::server_auth::is_api_key_required(settings.require_server_api_key, Some(listen));
+        self.api_key_button.set_visible(true);
+        self.api_key_button.set_icon_name(if required {
+            "system-lock-screen-symbolic"
+        } else {
+            "changes-allow-symbolic"
+        });
+        self.api_key_button
+            .set_tooltip_text(if required {
+                Some("Server API key required — click to copy to the clipboard")
+            } else {
+                Some("Server API key not required")
+            });
     }
 
     /// The status line above the footer's version label.
@@ -823,12 +980,12 @@ impl LlamaFlyout {
         for model in &installed {
             self.models_list.append(&self.installed_row(model));
         }
-        for (model_id, subtitle) in &active {
+        for (model_id, subtitle, paused) in &active {
             if installed.iter().any(|model| model.id == *model_id) {
                 continue;
             }
             self.models_list
-                .append(&self.download_row(model_id, subtitle));
+                .append(&self.download_row(model_id, subtitle, *paused));
         }
         if !fitting.is_empty() || !rest.is_empty() {
             if !installed.is_empty() || !active.is_empty() {
@@ -885,6 +1042,19 @@ impl LlamaFlyout {
     /// Starts a download and shows its row immediately.
     pub fn start_download_action(&self, model_id: &str) {
         self.state.start_download(model_id.to_string(), None);
+        self.refresh_installed();
+    }
+
+    /// Pauses an in-flight download (the partial file stays on disk for the
+    /// resume glyph to pick back up).
+    pub fn pause_download_action(&self, model_id: &str) {
+        self.state.pause_download(model_id);
+        self.refresh_installed();
+    }
+
+    /// Cancels an in-flight download and drops its row.
+    pub fn cancel_download_action(&self, model_id: &str) {
+        self.state.cancel_download(model_id);
         self.refresh_installed();
     }
 
@@ -1145,31 +1315,54 @@ impl LlamaFlyout {
         row.set_margin_top(2);
         row.set_margin_bottom(2);
 
+        // The author avatar on Windows; here the family mark the repo id
+        // implies, falling back to the generic GGUF tile.
+        let slug = llama_common::model_brand_names::brand_from_name(Some(&result.id))
+            .unwrap_or("gguf");
+        row.append(&Self::logo_tile(slug));
+
         let texts = Box::new(Orientation::Vertical, 0);
         texts.set_hexpand(true);
-        let title = Label::new(Some(&result.id));
+        let title = Label::new(Some(llama_huggingface::family::display_name(&result.id)));
         title.add_css_class("llama-row-title");
         title.set_max_width_chars(26);
         title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         title.set_tooltip_text(Some(&result.id));
-        let subtitle = Label::new(Some(&format!(
-            "{} downloads · {} likes",
-            result.downloads, result.likes
-        )));
+        let meta = llama_huggingface::family::meta_text(
+            result,
+            llama_huggingface::family::now_unix(),
+        );
+        let subtitle = Label::new(Some(&meta));
         subtitle.add_css_class("llama-hub-meta");
         subtitle.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        subtitle.set_tooltip_text(Some(&result.id));
         texts.append(&title);
         texts.append(&subtitle);
 
         let spacer = Box::new(Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
 
+        // The Windows row becomes a static checkmark once the download was
+        // started (the live progress lives on the installed list above).
+        if self.state.is_installed_repo(&result.id) || self.state.has_download_repo(&result.id) {
+            let check = Image::from_icon_name("object-select-symbolic");
+            check.set_tooltip_text(Some("Added"));
+            check.set_valign(Align::Center);
+            row.append(&texts);
+            row.append(&spacer);
+            row.append(&check);
+            return row;
+        }
+
         let get = Button::with_label("Get");
         let download_handler = self.download_handler.clone();
         let model_id = result.id.clone();
+        let button = get.clone();
         get.connect_clicked(move |_| {
             let callback: &dyn Fn(&str) = &*download_handler;
             callback(&model_id);
+            button.set_label("Added");
+            button.set_sensitive(false);
         });
 
         row.append(&texts);
@@ -1182,6 +1375,7 @@ impl LlamaFlyout {
         &self,
         model_id: &str,
         subtitle: &crate::ui::widgets::ProgressText,
+        paused: bool,
     ) -> Box {
         let row = Box::new(Orientation::Horizontal, 8);
         row.add_css_class("llama-row");
@@ -1205,22 +1399,49 @@ impl LlamaFlyout {
 
         let spacer = Box::new(Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
-        let spinner = Spinner::new();
-        spinner.set_size_request(16, 16);
-        spinner.start();
 
-        let cancel = Button::with_label("Cancel");
+        if !paused {
+            let spinner = Spinner::new();
+            spinner.set_size_request(16, 16);
+            spinner.start();
+            row.append(&texts);
+            row.append(&spacer);
+            row.append(&spinner);
+
+            let pause = Button::from_icon_name("media-playback-pause-symbolic");
+            pause.set_tooltip_text(Some("Pause this download"));
+            pause.add_css_class("llama-icon-button");
+            let pause_handler = self.pause_handler.clone();
+            let pause_id = model_id.to_string();
+            pause.connect_clicked(move |_| {
+                let callback: &dyn Fn(&str) = &*pause_handler;
+                callback(&pause_id);
+            });
+            row.append(&pause);
+        } else {
+            row.append(&texts);
+            row.append(&spacer);
+            let resume = Button::from_icon_name("media-playback-start-symbolic");
+            resume.set_tooltip_text(Some("Resume this download"));
+            resume.add_css_class("llama-icon-button");
+            let download_handler = self.download_handler.clone();
+            let resume_id = model_id.to_string();
+            resume.connect_clicked(move |_| {
+                let callback: &dyn Fn(&str) = &*download_handler;
+                callback(&resume_id);
+            });
+            row.append(&resume);
+        }
+
+        let cancel = Button::from_icon_name("window-close-symbolic");
         cancel.set_tooltip_text(Some("Cancel this download"));
-        let cancel_handler = self.unload_handler.clone();
-        let cancel_model_id = model_id.to_string();
+        cancel.add_css_class("llama-icon-button");
+        let cancel_handler = self.cancel_handler.clone();
+        let cancel_id = model_id.to_string();
         cancel.connect_clicked(move |_| {
             let callback: &dyn Fn(&str) = &*cancel_handler;
-            callback(&cancel_model_id);
+            callback(&cancel_id);
         });
-
-        row.append(&texts);
-        row.append(&spacer);
-        row.append(&spinner);
         row.append(&cancel);
         row
     }
@@ -1359,6 +1580,29 @@ impl LlamaFlyout {
             let callback: &dyn Fn(&str) = &*unload_handler;
             callback(&unload_model_id);
         });
+        // Reveal the containing folder (not just the GGUF): mmproj and draft
+        // sidecars live next to it, matching the Windows Explorer reveal.
+        if let Some(path) = model.path.as_deref() {
+            if let Some(directory) = std::path::Path::new(path).parent() {
+                let directory = directory.to_path_buf();
+                let reveal = Button::with_label("Show in folder");
+                reveal.connect_clicked(move |_| {
+                    let uri = gio::File::for_path(&directory).uri().to_string();
+                    if !uri.is_empty() {
+                        gtk4::UriLauncher::new(&uri).launch(
+                            None::<&gtk4::Window>,
+                            None::<&gio::Cancellable>,
+                            |result| {
+                                if let Err(error) = result {
+                                    eprintln!("[flyout] could not open model folder: {error}");
+                                }
+                            },
+                        );
+                    }
+                });
+                actions.append(&reveal);
+            }
+        }
         let delete = Button::with_label("Delete model…");
         delete.set_tooltip_text(Some("Deletes the cached model files"));
         delete.add_css_class("destructive-action");
@@ -1405,6 +1649,16 @@ impl LlamaFlyout {
         meta.set_halign(Align::Start);
         content.append(&meta);
 
+        // Download preflight feedback (disk space, then memory fit), the
+        // Linux equivalent of the Windows insufficient-space flyout.
+        let preflight = Label::new(None);
+        preflight.add_css_class("llama-caption");
+        preflight.add_css_class("llama-preflight");
+        preflight.set_wrap(true);
+        preflight.set_halign(Align::Start);
+        preflight.set_visible(false);
+        content.append(&preflight);
+
         for size in &family.sizes {
             let size_label = Label::new(Some(&size.name));
             size_label.add_css_class("llama-heading");
@@ -1446,7 +1700,37 @@ impl LlamaFlyout {
                 let get = Button::with_label("Get");
                 let download_handler = self.download_handler.clone();
                 let model_id = format!("{}:{}", build.repo, build.quant);
+                let state = self.state.clone();
+                let params = size.params.clone();
+                let quant = build.quant.clone();
+                let size_bytes = build.size_bytes;
+                let preflight = preflight.clone();
                 get.connect_clicked(move |_| {
+                    // Block a multi-GB download the cache drive cannot hold
+                    // or the machine cannot run. An unknown size/probe fails
+                    // open, matching Windows.
+                    let cache = state.settings.borrow().cache_directory.clone();
+                    let (enough, free) =
+                        llama_common::disk_space::has_enough_space(Some(&cache), size_bytes);
+                    if !enough {
+                        preflight.set_text(&format!(
+                            "Not enough disk space: this build needs ≈ {}, but only {} is free.",
+                            llama_backend::memory::format_bytes(size_bytes),
+                            llama_backend::memory::format_bytes(free)
+                        ));
+                        preflight.set_visible(true);
+                        return;
+                    }
+                    let verdict = state.fit_verdict(&params, &quant, size_bytes);
+                    if verdict.level == llama_backend::fit::HardwareFitLevel::NoWay {
+                        preflight.set_text(&format!(
+                            "This build won't fit in this machine's memory — {}",
+                            verdict.note
+                        ));
+                        preflight.set_visible(true);
+                        return;
+                    }
+                    preflight.set_visible(false);
                     let callback: &dyn Fn(&str) = &*download_handler;
                     callback(&model_id);
                 });
@@ -1468,4 +1752,12 @@ fn clear_box(container: &Box) {
         container.remove(&widget);
         child = next;
     }
+}
+
+/// Copies `text` to the system clipboard through the display clipboard.
+fn copy_to_clipboard(window: &gtk4::Widget, text: &str) -> bool {
+    let clipboard = window.clipboard();
+    let value = text.to_string();
+    clipboard.set(&value);
+    true
 }

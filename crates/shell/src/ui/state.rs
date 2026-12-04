@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use llama_backend::LlamaServer;
@@ -165,6 +166,13 @@ pub struct FlyoutState {
     pub devices: RefCell<Vec<LlamaDevice>>,
     /// `(total, available)` physical memory from `/proc/meminfo`.
     pub system_memory: RefCell<Option<(u64, u64)>>,
+    /// The enrolled model roots the folder watcher polls. Kept in sync by
+    /// [`crate::app::apply_settings`] so newly enrolled folders go live
+    /// without a restart.
+    pub enrolled_roots: Arc<Mutex<Vec<String>>>,
+    /// A thread-safe copy of the launch config for the `/models` supervisor
+    /// (the server runtime itself lives behind a `RefCell`).
+    pub poll_config: Arc<Mutex<LlamaServerConfig>>,
 }
 
 /// An in-flight download.
@@ -172,6 +180,9 @@ pub struct DownloadEntry {
     pub handle: llama_backend::download::DownloadHandle,
     pub model_id: String,
     pub cancel_requested: bool,
+    /// Paused through the row control. The server keeps the partial file, so
+    /// resuming is just posting the same model id again.
+    pub paused: bool,
     /// The list-row subtitle this download drives (progress / paused / error).
     pub subtitle: Option<crate::ui::widgets::ProgressText>,
 }
@@ -182,6 +193,7 @@ impl DownloadEntry {
             handle,
             model_id,
             cancel_requested: false,
+            paused: false,
             subtitle: None,
         }
     }
@@ -194,6 +206,8 @@ pub const DOWNLOAD_POLL_INTERVAL: Duration = Duration::from_millis(150);
 
 impl FlyoutState {
     pub fn new(settings: Settings, config: LlamaServerConfig) -> Self {
+        let enrolled_roots = Arc::new(Mutex::new(settings.model_folders.clone()));
+        let poll_config = Arc::new(Mutex::new(config.clone()));
         Self {
             settings: RefCell::new(settings),
             server: RefCell::new(ServerRuntime::new(config)),
@@ -211,6 +225,8 @@ impl FlyoutState {
             }),
             devices: RefCell::new(Vec::new()),
             system_memory: RefCell::new(memory::system_memory()),
+            enrolled_roots,
+            poll_config,
         }
     }
 
@@ -275,14 +291,59 @@ impl FlyoutState {
         self.sync_installed()
     }
 
-    /// Cancels an in-flight download and drops its row.
-    pub fn cancel_download(&self, model_id: &str) {
+    /// Pauses an in-flight download: cancels the current transfer but keeps
+    /// the row, because llama.cpp retains the partial file and posting the
+    /// same id resumes it (the Windows `LocalModelPauseDownload_Click` path).
+    pub fn pause_download(&self, model_id: &str) {
         let mut downloads = self.downloads.borrow_mut();
         if let Some(entry) = downloads.get_mut(model_id) {
-            entry.cancel_requested = true;
+            if entry.paused {
+                return;
+            }
+            entry.paused = true;
+            if let Some(subtitle) = &entry.subtitle {
+                subtitle.set_text("Paused");
+            }
             entry.handle.cancel();
         }
-        downloads.remove(model_id);
+    }
+
+    /// Resumes a paused download by posting its model id again. The server
+    /// continues from the retained partial bytes.
+    pub fn resume_download(&self, model_id: &str) {
+        let subtitle = {
+            let downloads = self.downloads.borrow();
+            let Some(entry) = downloads.get(model_id) else {
+                return;
+            };
+            if !entry.paused {
+                return;
+            }
+            entry.subtitle.clone()
+        };
+        self.start_download(model_id.to_string(), subtitle);
+    }
+
+    /// Cancels an in-flight download and drops its row. A paused first
+    /// download also has a server-side unfinished record; ask the server to
+    /// remove it so the row cannot be resurrected by the next list refresh.
+    pub fn cancel_download(&self, model_id: &str) {
+        let was_paused = {
+            let mut downloads = self.downloads.borrow_mut();
+            let Some(mut entry) = downloads.remove(model_id) else {
+                return;
+            };
+            entry.cancel_requested = true;
+            entry.handle.cancel();
+            entry.paused
+        };
+        if was_paused {
+            let installed = self.installed.borrow().iter().any(|model| model.id == model_id);
+            if !installed {
+                let config = self.server.borrow().config().clone();
+                let _ = llama_backend::models::delete_model(&config, model_id);
+            }
+        }
     }
 
     /// Persists per-model context and speculative-decoding preferences and
@@ -354,6 +415,23 @@ impl FlyoutState {
         self.downloads.borrow_mut().remove(model_id);
     }
 
+    /// Whether an installed model belongs to `repo_id` (a Hub result names
+    /// the repository without its quant suffix, e.g. `org/model-GGUF`).
+    pub fn is_installed_repo(&self, repo_id: &str) -> bool {
+        self.installed
+            .borrow()
+            .iter()
+            .any(|model| model.id.split(':').next() == Some(repo_id))
+    }
+
+    /// Whether a download for `repo_id` is already tracked.
+    pub fn has_download_repo(&self, repo_id: &str) -> bool {
+        self.downloads
+            .borrow()
+            .keys()
+            .any(|model_id| model_id.split(':').next() == Some(repo_id))
+    }
+
     pub fn fail_download(&self, model_id: &str, message: String) {
         if let Some(entry) = self.downloads.borrow().get(model_id) {
             if let Some(subtitle) = &entry.subtitle {
@@ -388,7 +466,12 @@ impl FlyoutState {
                             subtitle.set_text(&detail);
                         }
                     }
-                    llama_backend::download::DownloadEvent::Cancelled => {}
+                    llama_backend::download::DownloadEvent::Cancelled => {
+                        if !entry.paused {
+                            retired_ids.push(model_id.clone());
+                            break;
+                        }
+                    }
                 }
                 if terminal {
                     break;
@@ -404,7 +487,9 @@ impl FlyoutState {
 
     /// The active downloads as `(model id, subtitle)` pairs, creating the
     /// subtitle widget on first use so the row can show progress.
-    pub fn download_rows(&self) -> Vec<(String, crate::ui::widgets::ProgressText)> {
+    pub fn download_rows(
+        &self,
+    ) -> Vec<(String, crate::ui::widgets::ProgressText, bool)> {
         let mut downloads = self.downloads.borrow_mut();
         let mut rows = Vec::with_capacity(downloads.len());
         for (model_id, entry) in downloads.iter_mut() {
@@ -412,7 +497,7 @@ impl FlyoutState {
                 .subtitle
                 .get_or_insert_with(crate::ui::widgets::ProgressText::new)
                 .clone();
-            rows.push((model_id.clone(), subtitle));
+            rows.push((model_id.clone(), subtitle, entry.paused));
         }
         rows
     }

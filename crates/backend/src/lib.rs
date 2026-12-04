@@ -23,6 +23,7 @@ pub mod manager;
 pub mod memory;
 pub mod models;
 pub mod presets;
+pub mod snapshot;
 pub mod sse;
 
 use llama_common::DraftHeadKind;
@@ -85,6 +86,9 @@ pub struct LlamaServerConfig {
     /// Directory the router scans for local model files (the "open with"
     /// imports). `None` leaves the router's default in charge.
     pub models_dir: Option<PathBuf>,
+    /// Hugging Face cache the spawned server should use (`HF_HUB_CACHE`).
+    /// `None` leaves the environment's value in charge.
+    pub cache_directory: Option<PathBuf>,
 }
 
 impl Default for LlamaServerConfig {
@@ -103,6 +107,7 @@ impl Default for LlamaServerConfig {
             idle_unload_seconds: 300,
             max_loaded_models: 0,
             models_dir: None,
+            cache_directory: None,
         }
     }
 }
@@ -281,6 +286,13 @@ impl LlamaServer {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // The Windows app points the server at the configured cache, so
+        // `/models` and the downloader agree on where models live.
+        if let Some(cache) = &self.config.cache_directory {
+            if !cache.as_os_str().is_empty() {
+                command.env("HF_HUB_CACHE", cache);
+            }
+        }
         let mut child = command.spawn()?;
         let pid = child.id();
         let stdout = child.stdout.take().expect("piped stdout");
