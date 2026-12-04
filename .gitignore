@@ -430,3 +430,6 @@ riderModule.iml
 .idea/
 # Rust build artifacts (Linux port)
 /target/
+
+# graphify knowledge-graph output (local tooling)
+/graphify-out/
