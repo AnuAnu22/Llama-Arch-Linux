@@ -17,7 +17,13 @@ pub fn friendly_quant(quant: Option<&str>) -> String {
         return "Balanced".to_string();
     }
     let upper = quant.to_ascii_uppercase();
-    if upper.len() >= 2 && upper.starts_with('Q') && upper[1..].chars().next().is_some_and(|c| c.is_ascii_digit()) {
+    if upper.len() >= 2
+        && upper.starts_with('Q')
+        && upper[1..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_digit())
+    {
         match upper.as_bytes()[1] {
             b'2' | b'3' => return "Compact".to_string(),
             b'4' => return "Balanced".to_string(),
@@ -125,7 +131,12 @@ fn parse_timestamp(value: &str) -> Option<i64> {
     if time_parts.next().is_some() {
         return None;
     }
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
         return None;
     }
     Some(days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second)
@@ -268,8 +279,27 @@ mod tests {
 
     #[test]
     fn parameter_sizes_join_and_cap() {
-        assert_eq!(parameter_sizes_text(&["270M".into(), "1B".into(), "4B".into(), "12B".into(), "27B".into()]), "270M · 1B · 4B · 12B · 27B");
-        assert_eq!(parameter_sizes_text(&["270M".into(), "1B".into(), "4B".into(), "12B".into(), "27B".into(), "128B".into()]), "270M · 1B · 4B · 12B · 27B · …");
+        assert_eq!(
+            parameter_sizes_text(&[
+                "270M".into(),
+                "1B".into(),
+                "4B".into(),
+                "12B".into(),
+                "27B".into()
+            ]),
+            "270M · 1B · 4B · 12B · 27B"
+        );
+        assert_eq!(
+            parameter_sizes_text(&[
+                "270M".into(),
+                "1B".into(),
+                "4B".into(),
+                "12B".into(),
+                "27B".into(),
+                "128B".into()
+            ]),
+            "270M · 1B · 4B · 12B · 27B · …"
+        );
         assert_eq!(parameter_sizes_text(&[]), "");
     }
 }

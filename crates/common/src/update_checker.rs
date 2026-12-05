@@ -124,9 +124,7 @@ fn fetch_latest_release() -> Result<LatestRelease, String> {
         .call()
         .map_err(|error| error.to_string())?;
 
-    let body = response
-        .into_string()
-        .map_err(|error| error.to_string())?;
+    let body = response.into_string().map_err(|error| error.to_string())?;
     serde_json::from_str(&body).map_err(|error| error.to_string())
 }
 
@@ -137,7 +135,10 @@ pub fn evaluate(release: &LatestRelease, current: Version) -> Option<AppUpdate> 
     if release.prerelease || release.draft {
         return None;
     }
-    let tag = release.tag_name.as_deref().filter(|tag| !tag.trim().is_empty())?;
+    let tag = release
+        .tag_name
+        .as_deref()
+        .filter(|tag| !tag.trim().is_empty())?;
     let page = release
         .html_url
         .as_deref()
@@ -246,7 +247,12 @@ mod tests {
     #[test]
     fn evaluate_returns_a_newer_release() {
         let update = evaluate(
-            &release("v0.12.0", "https://github.com/ggml-org/llama-windows/releases/tag/v0.12.0", false, false),
+            &release(
+                "v0.12.0",
+                "https://github.com/ggml-org/llama-windows/releases/tag/v0.12.0",
+                false,
+                false,
+            ),
             Version::parse("0.11.0").unwrap(),
         )
         .expect("newer");
@@ -257,7 +263,12 @@ mod tests {
     fn evaluate_rejects_same_or_older_releases() {
         for tag in ["v0.11.0", "v0.10.9"] {
             assert!(evaluate(
-                &release(tag, "https://github.com/ggml-org/llama-windows/releases", false, false),
+                &release(
+                    tag,
+                    "https://github.com/ggml-org/llama-windows/releases",
+                    false,
+                    false
+                ),
                 Version::parse("0.11.0").unwrap(),
             )
             .is_none());
@@ -269,7 +280,12 @@ mod tests {
         let current = Version::parse("0.1.0").unwrap();
         for (prerelease, draft) in [(true, false), (false, true)] {
             assert!(evaluate(
-                &release("v9.0.0", "https://github.com/ggml-org/llama-windows/releases", prerelease, draft),
+                &release(
+                    "v9.0.0",
+                    "https://github.com/ggml-org/llama-windows/releases",
+                    prerelease,
+                    draft
+                ),
                 current,
             )
             .is_none());

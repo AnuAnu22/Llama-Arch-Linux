@@ -72,7 +72,9 @@ fn encrypt(key: &[u8; KEY_LEN], plaintext: &[u8]) -> Option<Vec<u8>> {
     let cipher = Aes256Gcm::new_from_slice(key).ok()?;
     let mut nonce_bytes = [0u8; NONCE_LEN];
     getrandom::getrandom(&mut nonce_bytes).ok()?;
-    let ciphertext = cipher.encrypt(Nonce::from_slice(&nonce_bytes), plaintext).ok()?;
+    let ciphertext = cipher
+        .encrypt(Nonce::from_slice(&nonce_bytes), plaintext)
+        .ok()?;
 
     let mut blob = Vec::with_capacity(NONCE_LEN + ciphertext.len());
     blob.extend_from_slice(&nonce_bytes);
@@ -86,7 +88,9 @@ fn decrypt(key: &[u8; KEY_LEN], blob: &[u8]) -> Option<Vec<u8>> {
     }
     let (nonce_bytes, ciphertext) = blob.split_at(NONCE_LEN);
     let cipher = Aes256Gcm::new_from_slice(key).ok()?;
-    cipher.decrypt(Nonce::from_slice(nonce_bytes), ciphertext).ok()
+    cipher
+        .decrypt(Nonce::from_slice(nonce_bytes), ciphertext)
+        .ok()
 }
 
 fn load_key() -> Option<[u8; KEY_LEN]> {

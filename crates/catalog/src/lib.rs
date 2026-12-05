@@ -283,11 +283,7 @@ pub fn fetch_local_with_catalog(
                         )
                         .with_quant(extract_quant(&file_name).unwrap_or_default());
                         repo.display_name = file_name.clone();
-                        repo.brand = repo_id
-                            .split('/')
-                            .next()
-                            .unwrap_or_default()
-                            .to_string();
+                        repo.brand = repo_id.split('/').next().unwrap_or_default().to_string();
                         repo
                     }
                 };
@@ -372,7 +368,10 @@ mod tests {
     fn explicit_input_modalities_override_the_legacy_vision_flag() {
         let json = r#"[{"name":"X","sizes":[{"name":"X 1B","vision":true,"inputModalities":["text"],"builds":[]}]}]"#;
         let families = parse_families(json).expect("parse");
-        assert_eq!(families[0].sizes[0].input_modalities, vec!["text".to_string()]);
+        assert_eq!(
+            families[0].sizes[0].input_modalities,
+            vec!["text".to_string()]
+        );
     }
 
     #[test]
@@ -407,8 +406,14 @@ mod tests {
 
     #[test]
     fn extracts_quant_labels_from_file_names() {
-        assert_eq!(extract_quant("gemma-3-4b-it-Q4_K_M").as_deref(), Some("Q4_K_M"));
-        assert_eq!(extract_quant("Aion-1.0-Instruct-2.3B-mxfp4").as_deref(), Some("mxfp4"));
+        assert_eq!(
+            extract_quant("gemma-3-4b-it-Q4_K_M").as_deref(),
+            Some("Q4_K_M")
+        );
+        assert_eq!(
+            extract_quant("Aion-1.0-Instruct-2.3B-mxfp4").as_deref(),
+            Some("mxfp4")
+        );
         assert_eq!(extract_quant("plain-name"), None);
         assert_eq!(extract_quant("model-Q8_0"), Some("Q8_0".to_string()));
     }
@@ -441,7 +446,10 @@ mod tests {
         assert_eq!(repos[0].quant, "Q4_K_M");
         assert_eq!(repos[0].size, "2 KB");
         assert_eq!(repos[0].size_bytes, 2048);
-        assert!(repos[0].local_path.as_ref().is_some_and(|path| path.exists()));
+        assert!(repos[0]
+            .local_path
+            .as_ref()
+            .is_some_and(|path| path.exists()));
         let _ = std::fs::remove_dir_all(&root);
     }
 

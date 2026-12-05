@@ -135,7 +135,11 @@ fn map_model(dto: ServerModelDto) -> ServerModel {
 
 /// Fetches the server's model list (`GET /models`; `reload` re-reads presets).
 pub fn list_models(config: &LlamaServerConfig, reload: bool) -> Result<Vec<ServerModel>, String> {
-    let path = if reload { "/models?reload=1" } else { "/models" };
+    let path = if reload {
+        "/models?reload=1"
+    } else {
+        "/models"
+    };
     let body = get_text(config, path)?;
     parse_models(&body)
 }
@@ -152,7 +156,11 @@ pub fn load_model(
 
 /// Asks the server to unload a model from memory.
 pub fn unload_model(config: &LlamaServerConfig, model_id: &str) -> Result<(), String> {
-    post_ok(config, "/models/unload", &model_request_body(model_id, None))
+    post_ok(
+        config,
+        "/models/unload",
+        &model_request_body(model_id, None),
+    )
 }
 
 /// Cancels an in-flight download (best-effort: the model may already have
@@ -339,7 +347,10 @@ mod tests {
 
     #[test]
     fn sse_events_match_on_the_repo_part() {
-        assert!(same_download_model("org/a-GGUF:Q4_K_M", "org/a-GGUF:Q4_K_M"));
+        assert!(same_download_model(
+            "org/a-GGUF:Q4_K_M",
+            "org/a-GGUF:Q4_K_M"
+        ));
         assert!(same_download_model("org/a-GGUF", "org/a-GGUF:Q4_K_M"));
         assert!(same_download_model("org/a-GGUF:Q4_K_M", "org/a-GGUF"));
         assert!(same_download_model("*", "anything"));
@@ -348,9 +359,6 @@ mod tests {
 
     #[test]
     fn percent_encodes_model_ids_for_the_delete_query() {
-        assert_eq!(
-            percent_encode("org/a-GGUF:Q4_K_M"),
-            "org%2Fa-GGUF%3AQ4_K_M"
-        );
+        assert_eq!(percent_encode("org/a-GGUF:Q4_K_M"), "org%2Fa-GGUF%3AQ4_K_M");
     }
 }

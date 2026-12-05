@@ -113,7 +113,10 @@ mod tests {
 
     #[test]
     fn splits_on_whitespace() {
-        assert_eq!(t("--threads 4 --flash-attn"), ["--threads", "4", "--flash-attn"]);
+        assert_eq!(
+            t("--threads 4 --flash-attn"),
+            ["--threads", "4", "--flash-attn"]
+        );
     }
 
     #[test]

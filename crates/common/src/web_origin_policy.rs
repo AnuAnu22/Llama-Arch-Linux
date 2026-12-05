@@ -17,7 +17,10 @@ pub fn is_server_origin(uri: Option<&Url>, host: &str, port: u16) -> bool {
     if !uri.scheme().eq_ignore_ascii_case("http") {
         return false;
     }
-    if !uri.host_str().is_some_and(|value| value.eq_ignore_ascii_case(host)) {
+    if !uri
+        .host_str()
+        .is_some_and(|value| value.eq_ignore_ascii_case(host))
+    {
         return false;
     }
     uri.port_or_known_default() == Some(port)
@@ -76,7 +79,11 @@ mod tests {
 
     #[test]
     fn default_port_is_recognized() {
-        assert!(is_server_origin(Some(&url("http://127.0.0.1/")), "127.0.0.1", 80));
+        assert!(is_server_origin(
+            Some(&url("http://127.0.0.1/")),
+            "127.0.0.1",
+            80
+        ));
     }
 
     #[test]

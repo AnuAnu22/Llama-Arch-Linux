@@ -2,28 +2,28 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gtk4::gio::prelude::*;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::Application;
-use llama_backend::LlamaServerConfig;
 use llama_backend::presets::PresetConfig;
+use llama_backend::LlamaServerConfig;
 use llama_catalog::ModelFamily;
 use llama_common::server_auth;
 use llama_huggingface::HubSearchResult;
 
+use crate::handoff;
 use crate::hotkey::{GlobalHotkey, HotkeyEvent};
 use crate::settings::Settings;
 use crate::tray::TrayAction;
 use crate::ui::flyout::{FlyoutCommand, LlamaFlyout};
 use crate::ui::settings_window::SettingsWindow;
 use crate::ui::state::FlyoutState;
-use crate::handoff;
 use crate::window::ChatOverlay;
 use llama_common::instance_handoff::{HandoffKind, HandoffRequest};
 
@@ -337,11 +337,13 @@ pub fn run() -> glib::ExitCode {
 
         let options = {
             let state = state.clone();
-            Rc::new(move |model_id: &str, context: Option<i64>, speculative: Option<String>| {
-                if let Err(error) = state.set_model_options(model_id, context, speculative) {
-                    eprintln!("saving options for {model_id} failed: {error}");
-                }
-            })
+            Rc::new(
+                move |model_id: &str, context: Option<i64>, speculative: Option<String>| {
+                    if let Err(error) = state.set_model_options(model_id, context, speculative) {
+                        eprintln!("saving options for {model_id} failed: {error}");
+                    }
+                },
+            )
         };
 
         let hub_generation = Rc::new(std::cell::Cell::new(0u64));
@@ -354,19 +356,14 @@ pub fn run() -> glib::ExitCode {
                 let current = generation.get() + 1;
                 generation.set(current);
                 if let Some(flyout) = upgrade(&weak) {
-                    flyout.set_hub_searching(
-                        true,
-                        &format!("Searching Hugging Face for “{query}”…"),
-                    );
+                    flyout
+                        .set_hub_searching(true, &format!("Searching Hugging Face for “{query}”…"));
                 }
                 let query = query.to_string();
                 let token = (!token.trim().is_empty()).then_some(token.clone());
                 let sender = sender.clone();
                 std::thread::spawn(move || {
-                    let client = llama_huggingface::HubClient::new(
-                        llama_catalog::HUB_URL,
-                        token,
-                    );
+                    let client = llama_huggingface::HubClient::new(llama_catalog::HUB_URL, token);
                     let result = client.search_models_page(&query, 30, skip);
                     let _ = sender.send(StartupEvent::Hub {
                         generation: current,
@@ -406,11 +403,7 @@ pub fn run() -> glib::ExitCode {
         // the pump keeps the Start/Stop menu live without touching GTK from
         // the tray thread.
         let running = Arc::new(AtomicBool::new(false));
-        spawn_models_supervisor(
-            sender.clone(),
-            state.poll_config.clone(),
-            running.clone(),
-        );
+        spawn_models_supervisor(sender.clone(), state.poll_config.clone(), running.clone());
         let (tray_sender, tray_receiver) = mpsc::channel();
         let tray = crate::tray::spawn(
             tray_sender,
@@ -443,11 +436,8 @@ pub fn run() -> glib::ExitCode {
 
         spawn_catalog(
             sender.clone(),
-            (!settings_for_activate
-                .hugging_face_token
-                .trim()
-                .is_empty())
-            .then_some(settings_for_activate.hugging_face_token.clone()),
+            (!settings_for_activate.hugging_face_token.trim().is_empty())
+                .then_some(settings_for_activate.hugging_face_token.clone()),
         );
         spawn_provisioning(sender.clone(), &settings_for_activate);
         spawn_enrolled_watch(sender.clone(), state.enrolled_roots.clone());
@@ -476,7 +466,6 @@ pub fn run() -> glib::ExitCode {
     app.run()
 }
 
-
 /// Imports a handed-over model file into the managed models dir, refreshes
 /// the model list, loads it, and opens the chat overlay on it.
 fn run_model_handoff(
@@ -496,7 +485,10 @@ fn run_model_handoff(
         notify(
             app,
             "Model imported",
-            &format!("The model file was already present at {}", imported.model_id),
+            &format!(
+                "The model file was already present at {}",
+                imported.model_id
+            ),
         );
     }
     if let Err(error) = state.reload_installed() {
@@ -511,9 +503,7 @@ fn run_model_handoff(
     true
 }
 
-fn upgrade(
-    weak: &std::rc::Weak<RefCell<Option<Rc<LlamaFlyout>>>>,
-) -> Option<Rc<LlamaFlyout>> {
+fn upgrade(weak: &std::rc::Weak<RefCell<Option<Rc<LlamaFlyout>>>>) -> Option<Rc<LlamaFlyout>> {
     weak.upgrade().and_then(|slot| slot.borrow().clone())
 }
 
@@ -634,18 +624,10 @@ fn spawn_models_supervisor(
 /// the Linux equivalent of the Windows `EnrolledFolderWatcher`. Polling (over
 /// an inotify watch) keeps this dependency-free and still covers network
 /// shares whose change notifications never fire.
-fn spawn_enrolled_watch(
-    sender: Sender<StartupEvent>,
-    roots: Arc<std::sync::Mutex<Vec<String>>>,
-) {
+fn spawn_enrolled_watch(sender: Sender<StartupEvent>, roots: Arc<std::sync::Mutex<Vec<String>>>) {
     const POLL: Duration = Duration::from_secs(2);
     std::thread::spawn(move || {
-        let snapshot = || {
-            roots
-                .lock()
-                .map(|roots| roots.clone())
-                .unwrap_or_default()
-        };
+        let snapshot = || roots.lock().map(|roots| roots.clone()).unwrap_or_default();
         let mut committed = llama_backend::enrolled::fingerprint(&snapshot());
         let mut pending: Option<u64> = None;
         loop {
@@ -862,7 +844,8 @@ fn spawn_ui_pump(pump: UiPump) {
                     let vram_ref = vram;
                     let ram_ref = ram;
                     std::thread::spawn(move || {
-                        let client = llama_huggingface::HubClient::new(llama_catalog::HUB_URL, token_ref);
+                        let client =
+                            llama_huggingface::HubClient::new(llama_catalog::HUB_URL, token_ref);
                         let files = client.list_repo_files(&repo_ref, None);
                         let Ok(files) = files else {
                             let _ = sender_ref.send(StartupEvent::InstallFailed(format!(
@@ -1013,8 +996,10 @@ fn spawn_ui_pump(pump: UiPump) {
                     );
                 }
                 StartupEvent::ModelsPolled(models) => {
-                    *state.installed.borrow_mut() =
-                        models.into_iter().map(crate::ui::state::InstalledModel::from).collect();
+                    *state.installed.borrow_mut() = models
+                        .into_iter()
+                        .map(crate::ui::state::InstalledModel::from)
+                        .collect();
                     flyout.refresh_installed();
                 }
                 StartupEvent::EnrolledChanged => {
@@ -1030,10 +1015,8 @@ fn spawn_ui_pump(pump: UiPump) {
                             let _ = sender.send(StartupEvent::EnrolledReloaded(None));
                             return;
                         }
-                        let result =
-                            llama_backend::models::list_models(&config, true);
-                        let _ =
-                            sender.send(StartupEvent::EnrolledReloaded(Some(result)));
+                        let result = llama_backend::models::list_models(&config, true);
+                        let _ = sender.send(StartupEvent::EnrolledReloaded(Some(result)));
                     });
                 }
                 StartupEvent::EnrolledReloaded(result) => {
@@ -1095,12 +1078,8 @@ fn spawn_ui_pump(pump: UiPump) {
                             flyout.set_hub_searching(false, &status);
                         }
                         Err(error) => {
-                            let token_configured = !state
-                                .settings
-                                .borrow()
-                                .hugging_face_token
-                                .trim()
-                                .is_empty();
+                            let token_configured =
+                                !state.settings.borrow().hugging_face_token.trim().is_empty();
                             let exception = if error.is_network() {
                                 Some("HttpRequestException")
                             } else {
@@ -1137,7 +1116,8 @@ fn spawn_ui_pump(pump: UiPump) {
 /// Fetches the remote catalog on a worker thread.
 fn spawn_catalog(sender: Sender<StartupEvent>, token: Option<String>) {
     std::thread::spawn(move || {
-        let result = llama_catalog::fetch_families(token.as_deref()).map_err(|error| error.to_string());
+        let result =
+            llama_catalog::fetch_families(token.as_deref()).map_err(|error| error.to_string());
         let _ = sender.send(StartupEvent::Catalog(result));
     });
 }
@@ -1197,7 +1177,11 @@ fn spawn_health_probe(sender: Sender<StartupEvent>, config: llama_backend::Llama
 /// The chat surface URL for the managed server: loopback when the server binds
 /// loopback, the chosen interface otherwise.
 pub fn chat_url(port: u16, listen_address: &str) -> String {
-    let host = if listen_address.trim().is_empty() { "127.0.0.1" } else { listen_address.trim() };
+    let host = if listen_address.trim().is_empty() {
+        "127.0.0.1"
+    } else {
+        listen_address.trim()
+    };
     format!("http://{host}:{port}/")
 }
 
@@ -1242,7 +1226,8 @@ pub(crate) fn server_config(
         settings.listen_address.clone()
     };
 
-    let api_key = if server_auth::is_api_key_required(settings.require_server_api_key, Some(&host)) {
+    let api_key = if server_auth::is_api_key_required(settings.require_server_api_key, Some(&host))
+    {
         let key = if settings.server_api_key.trim().is_empty() {
             llama_common::server_auth::generate_api_key()
         } else {
@@ -1316,7 +1301,10 @@ mod tests {
             .insert("org/a-GGUF:Q4_K_M".into(), "draft-simple".into());
         let preset = preset_config(&settings);
         assert_eq!(preset.context_lengths["org/a-GGUF:Q4_K_M"], 8192);
-        assert_eq!(preset.speculative_types["org/a-GGUF:Q4_K_M"], "draft-simple");
+        assert_eq!(
+            preset.speculative_types["org/a-GGUF:Q4_K_M"],
+            "draft-simple"
+        );
         let ini = llama_backend::presets::render(&preset);
         assert!(ini.contains("ctx-size = 8192"));
         assert!(ini.contains("spec-type = draft-simple"));

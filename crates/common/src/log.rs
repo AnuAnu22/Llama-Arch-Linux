@@ -107,7 +107,11 @@ pub fn error(message: impl AsRef<str>) {
 pub fn warn_error(error: &dyn std::error::Error, message: Option<&str>) {
     write(
         LogLevel::Warn,
-        &format!("{}{}", message.map(|m| format!("{m}: ")).unwrap_or_default(), error),
+        &format!(
+            "{}{}",
+            message.map(|m| format!("{m}: ")).unwrap_or_default(),
+            error
+        ),
     );
 }
 
@@ -115,7 +119,11 @@ pub fn warn_error(error: &dyn std::error::Error, message: Option<&str>) {
 pub fn error_error(error: &dyn std::error::Error, message: Option<&str>) {
     write(
         LogLevel::Error,
-        &format!("{}{}", message.map(|m| format!("{m}: ")).unwrap_or_default(), error),
+        &format!(
+            "{}{}",
+            message.map(|m| format!("{m}: ")).unwrap_or_default(),
+            error
+        ),
     );
 }
 
@@ -152,12 +160,7 @@ fn write(level: LogLevel, message: &str) {
 
 fn format_line(level: LogLevel, message: &str) -> String {
     let now = timestamp();
-    format!(
-        "{} [{}] {}\n",
-        now,
-        level.tag(),
-        sanitize(message)
-    )
+    format!("{} [{}] {}\n", now, level.tag(), sanitize(message))
 }
 
 fn timestamp() -> String {
@@ -171,9 +174,7 @@ fn timestamp() -> String {
     let offset = local_utc_offset_seconds();
     let local = seconds + offset;
     let (year, month, day, hour, minute, second) = civil_from_unix(local);
-    format!(
-        "{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}.000"
-    )
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}.000")
 }
 
 fn local_utc_offset_seconds() -> i64 {
@@ -235,17 +236,17 @@ fn sweep_old_logs(retention_days: i64) {
 
     for entry in entries.flatten() {
         let path = entry.path();
-        let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("");
+        let name = path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("");
         if !(name.starts_with("Llama-") && name.ends_with(".log")) {
             continue;
         }
         let Ok(metadata) = entry.metadata() else {
             continue;
         };
-        if metadata
-            .modified()
-            .is_ok_and(|modified| modified < cutoff)
-        {
+        if metadata.modified().is_ok_and(|modified| modified < cutoff) {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -289,10 +290,7 @@ mod tests {
         assert_eq!(civil_from_unix(0), (1970, 1, 1, 0, 0, 0));
         assert_eq!(civil_from_unix(86_400), (1970, 1, 2, 0, 0, 0));
         // 2000-02-29 12:34:56 UTC
-        assert_eq!(
-            civil_from_unix(951_827_696),
-            (2000, 2, 29, 12, 34, 56)
-        );
+        assert_eq!(civil_from_unix(951_827_696), (2000, 2, 29, 12, 34, 56));
     }
 
     #[test]

@@ -25,7 +25,12 @@ pub fn parse_events(bytes: &[u8]) -> Vec<ServerEvent> {
             continue;
         }
         if let Some(field_value) = line.strip_prefix("data:") {
-            data_lines.push(field_value.strip_prefix(' ').unwrap_or(field_value).to_string());
+            data_lines.push(
+                field_value
+                    .strip_prefix(' ')
+                    .unwrap_or(field_value)
+                    .to_string(),
+            );
             has_data = true;
             continue;
         }
@@ -69,7 +74,8 @@ mod tests {
 
     #[test]
     fn joins_multiline_data() {
-        let bytes = b"event: download_progress\ndata: {\"progress\":{}}\ndata: {\"progress\":{}}\n\n";
+        let bytes =
+            b"event: download_progress\ndata: {\"progress\":{}}\ndata: {\"progress\":{}}\n\n";
         let events = parse_events(bytes);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event, "download_progress");

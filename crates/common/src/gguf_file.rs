@@ -56,7 +56,12 @@ mod tests {
 
     #[test]
     fn first_gguf_skips_non_gguf_entries() {
-        let paths = [None, Some("readme.md"), Some("/models/a.gguf"), Some("/models/b.gguf")];
+        let paths = [
+            None,
+            Some("readme.md"),
+            Some("/models/a.gguf"),
+            Some("/models/b.gguf"),
+        ];
         assert_eq!(first_gguf_path(paths), Some("/models/a.gguf"));
     }
 

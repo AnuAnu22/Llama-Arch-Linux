@@ -63,8 +63,7 @@ pub struct ResolvedBinary {
 impl ResolvedBinary {
     /// The pinned floor, parsed once from [`PINNED_BUILD`].
     pub fn is_supported(&self) -> bool {
-        self.build
-            .is_some_and(|build| build >= pinned_build())
+        self.build.is_some_and(|build| build >= pinned_build())
     }
 }
 
@@ -167,7 +166,11 @@ pub fn read_version(binary: &Path) -> Option<String> {
     let output = Command::new(binary).arg("version").output().ok()?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let text = if stdout.trim().is_empty() { stderr } else { stdout };
+    let text = if stdout.trim().is_empty() {
+        stderr
+    } else {
+        stdout
+    };
     let line = text.lines().find(|line| !line.trim().is_empty())?;
     Some(line.trim().to_string())
 }
@@ -224,7 +227,9 @@ pub fn resolve(configured: Option<&str>, environment: Option<&str>) -> Option<Re
     if let Some(path) = managed_dir().map(|dir| dir.join("llama")) {
         if let Some(resolved) = probe(path, BinaryOrigin::Managed) {
             // Do not double-count a managed binary that PATH also reaches.
-            let duplicate = candidates.iter().any(|existing| same_file(&existing.path, &resolved.path));
+            let duplicate = candidates
+                .iter()
+                .any(|existing| same_file(&existing.path, &resolved.path));
             if !duplicate {
                 candidates.push(resolved);
             }
@@ -271,7 +276,9 @@ pub fn fetch_install_script() -> Result<(Vec<u8>, String), String> {
     {
         Ok(response) => response,
         Err(ureq::Error::Status(status, _)) => {
-            return Err(format!("installer fetch refused the request (HTTP {status})"));
+            return Err(format!(
+                "installer fetch refused the request (HTTP {status})"
+            ));
         }
         Err(error) => return Err(format!("installer fetch failed: {error}")),
     };
@@ -426,8 +433,14 @@ mod tests {
 
     #[test]
     fn parses_every_version_line_shape() {
-        assert_eq!(parse_build("version: 1.1.0-dev (build 12826, commit 8e23278c7)"), Some(12826));
-        assert_eq!(parse_build("llama-server (llama) b9553 (abcdef)"), Some(9553));
+        assert_eq!(
+            parse_build("version: 1.1.0-dev (build 12826, commit 8e23278c7)"),
+            Some(12826)
+        );
+        assert_eq!(
+            parse_build("llama-server (llama) b9553 (abcdef)"),
+            Some(9553)
+        );
         assert_eq!(parse_build("version: 6726 (abcdef)"), Some(6726));
         assert_eq!(parse_build("build: 9553"), Some(9553));
         assert_eq!(parse_build("build 11941, commit 19ff817fb"), Some(11941));
@@ -440,7 +453,10 @@ mod tests {
     #[test]
     fn build_label_wins_over_semver_and_sentinels_are_rejected() {
         // Semver "version: 0.7.0-dev" must not parse as build 0.
-        assert_eq!(parse_build("version: 0.7.0-dev (build 11941, commit 19ff817fb)"), Some(11941));
+        assert_eq!(
+            parse_build("version: 0.7.0-dev (build 11941, commit 19ff817fb)"),
+            Some(11941)
+        );
         assert_eq!(parse_build("build 4294967295"), None);
         assert_eq!(parse_build("b12"), Some(12));
         assert_eq!(parse_build("b1"), None); // too short to be a build number
@@ -490,6 +506,9 @@ mod tests {
     fn needs_install_covers_missing_and_stale() {
         assert!(needs_install(None));
         assert!(needs_install(Some(&binary(BinaryOrigin::Path, Some(1)))));
-        assert!(!needs_install(Some(&binary(BinaryOrigin::Path, Some(20000)))));
+        assert!(!needs_install(Some(&binary(
+            BinaryOrigin::Path,
+            Some(20000)
+        ))));
     }
 }

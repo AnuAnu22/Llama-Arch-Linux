@@ -98,7 +98,11 @@ impl LlamaManager {
     }
 
     /// Loads a model (downloading it first when it is not in the cache).
-    pub fn load_model(&mut self, model_id: &str, context_length: Option<i64>) -> Result<(), String> {
+    pub fn load_model(
+        &mut self,
+        model_id: &str,
+        context_length: Option<i64>,
+    ) -> Result<(), String> {
         if self.status() != ServerStatus::Running {
             return Err("llama server is not running".to_string());
         }

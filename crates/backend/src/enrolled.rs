@@ -228,7 +228,9 @@ pub fn is_main_model_file(file_name: &str) -> bool {
 /// The 1-based shard index for `base-00001-of-00002.gguf`, when the name is a
 /// shard member.
 pub fn shard_index(file_name: &str) -> Option<u32> {
-    let stem = file_name.strip_suffix(".gguf").or_else(|| file_name.strip_suffix(".GGUF"))?;
+    let stem = file_name
+        .strip_suffix(".gguf")
+        .or_else(|| file_name.strip_suffix(".GGUF"))?;
     let marker = stem.to_ascii_lowercase().find("-of-")?;
     let head = &stem[..marker];
     let tail = &stem[marker + 4..];
@@ -259,7 +261,9 @@ fn is_mmproj_name(file_name: &str) -> bool {
 
 fn is_draft_name(file_name: &str) -> bool {
     let lower = file_name.to_ascii_lowercase();
-    DRAFT_PREFIXES.iter().any(|prefix| lower.starts_with(prefix))
+    DRAFT_PREFIXES
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
 }
 
 /// Extracts a quant tag (`Q4_K_M`, `mxfp4`, …) from a file name.
@@ -268,7 +272,8 @@ fn extract_quant(path: &Path) -> Option<String> {
     stem.split('-')
         .map(str::trim)
         .find(|part| {
-            part.len() > 1 && (part.starts_with('Q') || part.to_ascii_lowercase().starts_with("mxfp"))
+            part.len() > 1
+                && (part.starts_with('Q') || part.to_ascii_lowercase().starts_with("mxfp"))
         })
         .map(str::to_string)
 }
@@ -296,21 +301,23 @@ fn name_and_order(
 
     let mut models = Vec::with_capacity(entries.len());
     for (path, mmproj, draft, stem) in entries {
-        let shared = counts
-            .get(&stem.to_ascii_lowercase())
-            .copied()
-            .unwrap_or(1)
-            > 1;
+        let shared = counts.get(&stem.to_ascii_lowercase()).copied().unwrap_or(1) > 1;
         let mut name = stem;
         if shared {
             let mut parent = path.parent();
-            if let Some(first) = parent.and_then(Path::file_name).and_then(|name| name.to_str()) {
+            if let Some(first) = parent
+                .and_then(Path::file_name)
+                .and_then(|name| name.to_str())
+            {
                 name = format!("{first}-{name}");
                 parent = parent.and_then(Path::parent);
             }
             let mut counter = 2;
             while taken.contains(&name.to_ascii_lowercase()) {
-                if let Some(next) = parent.and_then(Path::file_name).and_then(|name| name.to_str()) {
+                if let Some(next) = parent
+                    .and_then(Path::file_name)
+                    .and_then(|name| name.to_str())
+                {
                     name = format!("{next}-{name}");
                     parent = parent.and_then(Path::parent);
                 } else {
@@ -345,7 +352,10 @@ mod tests {
     fn shard_rules_match_digit_runs_on_both_sides() {
         assert_eq!(shard_index("big-00001-of-00002.gguf"), Some(1));
         assert_eq!(shard_index("big-00002-of-00002.gguf"), Some(2));
-        assert_eq!(shard_set_base("big-00002-of-00002.gguf").as_deref(), Some("big"));
+        assert_eq!(
+            shard_set_base("big-00002-of-00002.gguf").as_deref(),
+            Some("big")
+        );
         assert_eq!(shard_index("big-of-many.gguf"), None);
         assert_eq!(shard_index("plain.gguf"), None);
     }
@@ -398,8 +408,11 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::symlink;
-            symlink(folder.join("real-Q4_K_M.gguf"), folder.join("link-Q4_K_M.gguf"))
-                .expect("symlink");
+            symlink(
+                folder.join("real-Q4_K_M.gguf"),
+                folder.join("link-Q4_K_M.gguf"),
+            )
+            .expect("symlink");
         }
 
         let scanned = scan(
@@ -449,7 +462,11 @@ mod tests {
         assert_ne!(first, fingerprint(&roots), "a new model changes it");
 
         std::fs::remove_file(root.join("b-Q8_0.gguf")).expect("remove");
-        assert_eq!(first, fingerprint(&roots), "removal returns to the old state");
+        assert_eq!(
+            first,
+            fingerprint(&roots),
+            "removal returns to the old state"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

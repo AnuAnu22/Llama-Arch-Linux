@@ -78,10 +78,9 @@ pub fn request_from_args() -> HandoffRequest {
                 crate::deep_link::DeepLinkAction::LoadModel { model_id } => {
                     HandoffRequest::for_model_id(model_id)
                 }
-                crate::deep_link::DeepLinkAction::Install {
-                    repo,
-                    quant,
-                } => HandoffRequest::for_install(repo, quant.clone()),
+                crate::deep_link::DeepLinkAction::Install { repo, quant } => {
+                    HandoffRequest::for_install(repo, quant.clone())
+                }
                 crate::deep_link::DeepLinkAction::Ignore => HandoffRequest::NONE,
             };
         }

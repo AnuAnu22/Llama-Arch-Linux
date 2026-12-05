@@ -114,10 +114,7 @@ mod tests {
 
     #[test]
     fn reserved_flag_equals_form_is_rejected_case_insensitively() {
-        assert_eq!(
-            find_reserved_flag(&t("--HOST=0.0.0.0")),
-            Some("--host")
-        );
+        assert_eq!(find_reserved_flag(&t("--HOST=0.0.0.0")), Some("--host"));
     }
 
     #[test]

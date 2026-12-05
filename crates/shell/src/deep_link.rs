@@ -56,7 +56,10 @@ mod tests {
 
     #[test]
     fn install_link_resolves_to_install() {
-        let action = resolve(&DeepLinkRequest::for_install("org/model-GGUF".to_string(), Some("Q4_K_M".to_string())));
+        let action = resolve(&DeepLinkRequest::for_install(
+            "org/model-GGUF".to_string(),
+            Some("Q4_K_M".to_string()),
+        ));
         assert_eq!(
             action,
             DeepLinkAction::Install {
@@ -68,7 +71,9 @@ mod tests {
 
     #[test]
     fn model_link_resolves_to_load() {
-        let action = resolve(&DeepLinkRequest::for_model("org/model-GGUF:Q4_K_M".to_string()));
+        let action = resolve(&DeepLinkRequest::for_model(
+            "org/model-GGUF:Q4_K_M".to_string(),
+        ));
         assert_eq!(
             action,
             DeepLinkAction::LoadModel {

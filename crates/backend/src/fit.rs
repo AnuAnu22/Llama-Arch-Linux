@@ -321,12 +321,30 @@ mod tests {
 
     #[test]
     fn bands_are_comfort_optimism_then_no_way() {
-        assert_eq!(HardwareFitHeuristic::classify(90, 100), HardwareFitLevel::Fit);
-        assert_eq!(HardwareFitHeuristic::classify(91, 100), HardwareFitLevel::Might);
-        assert_eq!(HardwareFitHeuristic::classify(125, 100), HardwareFitLevel::Might);
-        assert_eq!(HardwareFitHeuristic::classify(126, 100), HardwareFitLevel::NoWay);
-        assert_eq!(HardwareFitHeuristic::classify(0, 100), HardwareFitLevel::Might);
-        assert_eq!(HardwareFitHeuristic::classify(50, 0), HardwareFitLevel::Might);
+        assert_eq!(
+            HardwareFitHeuristic::classify(90, 100),
+            HardwareFitLevel::Fit
+        );
+        assert_eq!(
+            HardwareFitHeuristic::classify(91, 100),
+            HardwareFitLevel::Might
+        );
+        assert_eq!(
+            HardwareFitHeuristic::classify(125, 100),
+            HardwareFitLevel::Might
+        );
+        assert_eq!(
+            HardwareFitHeuristic::classify(126, 100),
+            HardwareFitLevel::NoWay
+        );
+        assert_eq!(
+            HardwareFitHeuristic::classify(0, 100),
+            HardwareFitLevel::Might
+        );
+        assert_eq!(
+            HardwareFitHeuristic::classify(50, 0),
+            HardwareFitLevel::Might
+        );
     }
 
     #[test]
@@ -379,7 +397,8 @@ mod tests {
 
     #[test]
     fn estimator_and_fit_agree_on_a_catalog_entry() {
-        let estimate = ModelMemoryEstimator::estimate(Some("7B"), Some("Q4_K_M"), 4_400_000_000, 4096);
+        let estimate =
+            ModelMemoryEstimator::estimate(Some("7B"), Some("Q4_K_M"), 4_400_000_000, 4096);
         let verdict = HardwareFitHeuristic::verdict(estimate, &[device(8)], Some(32 << 30));
         assert_eq!(verdict.level, HardwareFitLevel::Fit);
     }

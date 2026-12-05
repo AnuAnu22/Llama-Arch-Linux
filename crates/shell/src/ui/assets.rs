@@ -8,21 +8,36 @@ use std::sync::OnceLock;
 use gtk4::gdk_pixbuf::Pixbuf;
 
 const BRAND: &[(&str, &[u8])] = &[
-    ("llama-white", include_bytes!("../../assets/llama-white.png")),
+    (
+        "llama-white",
+        include_bytes!("../../assets/llama-white.png"),
+    ),
     ("llama", include_bytes!("../../assets/llama.png")),
-    ("huggingface", include_bytes!("../../assets/huggingface.png")),
+    (
+        "huggingface",
+        include_bytes!("../../assets/huggingface.png"),
+    ),
     ("qwen", include_bytes!("../../assets/qwen.png")),
     ("qwen.light", include_bytes!("../../assets/qwen.light.png")),
     ("gemma", include_bytes!("../../assets/gemma.png")),
-    ("gemma.light", include_bytes!("../../assets/gemma.light.png")),
+    (
+        "gemma.light",
+        include_bytes!("../../assets/gemma.light.png"),
+    ),
     ("gpt", include_bytes!("../../assets/gpt.png")),
     ("gpt.light", include_bytes!("../../assets/gpt.light.png")),
     ("mistral", include_bytes!("../../assets/mistral.png")),
-    ("mistral.light", include_bytes!("../../assets/mistral.light.png")),
+    (
+        "mistral.light",
+        include_bytes!("../../assets/mistral.light.png"),
+    ),
     ("z", include_bytes!("../../assets/z.png")),
     ("z.light", include_bytes!("../../assets/z.light.png")),
     ("nvidia", include_bytes!("../../assets/nvidia.png")),
-    ("nvidia.light", include_bytes!("../../assets/nvidia.light.png")),
+    (
+        "nvidia.light",
+        include_bytes!("../../assets/nvidia.light.png"),
+    ),
     ("gguf", include_bytes!("../../assets/gguf.png")),
 ];
 
@@ -139,8 +154,21 @@ mod tests {
     #[test]
     fn every_brand_key_has_rasters() {
         for key in [
-            "llama", "llama-white", "huggingface", "qwen", "qwen.light", "gemma", "gemma.light",
-            "gpt", "gpt.light", "mistral", "mistral.light", "z", "z.light", "nvidia", "nvidia.light",
+            "llama",
+            "llama-white",
+            "huggingface",
+            "qwen",
+            "qwen.light",
+            "gemma",
+            "gemma.light",
+            "gpt",
+            "gpt.light",
+            "mistral",
+            "mistral.light",
+            "z",
+            "z.light",
+            "nvidia",
+            "nvidia.light",
             "gguf",
         ] {
             assert!(asset_bytes(key).is_some(), "missing asset {key}");

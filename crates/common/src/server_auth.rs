@@ -56,7 +56,13 @@ mod tests {
 
     #[test]
     fn loopback_does_not_require_a_key() {
-        for address in [None, Some(""), Some("   "), Some("127.0.0.1"), Some("127.0.0.5")] {
+        for address in [
+            None,
+            Some(""),
+            Some("   "),
+            Some("127.0.0.1"),
+            Some("127.0.0.5"),
+        ] {
             assert!(!requires_api_key(address), "{address:?}");
         }
     }

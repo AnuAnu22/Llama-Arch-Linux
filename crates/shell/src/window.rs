@@ -388,7 +388,8 @@ impl ChatOverlay {
         let geometry = monitor.geometry();
         let width = (geometry.width() as f64 * WIDTH_FRACTION).round() as i32;
         let height = (geometry.height() as f64 * HEIGHT_FRACTION).round() as i32;
-        self.window.set_default_size(width.max(520), height.max(360));
+        self.window
+            .set_default_size(width.max(520), height.max(360));
     }
 }
 
@@ -478,8 +479,7 @@ fn try_deliver_share(
                 *pending.borrow_mut() = None;
                 return;
             };
-            let encoded =
-                base64::engine::general_purpose::STANDARD.encode(bytes);
+            let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
             image_paste_script(&encoded, mime, file_name)
         }
     };

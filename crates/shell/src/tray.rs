@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
-use ksni::menu::{MenuItem, StandardItem};
 use ksni::blocking::TrayMethods;
+use ksni::menu::{MenuItem, StandardItem};
 use ksni::{ToolTip, Tray};
 
 /// A request from the tray that must run on the GTK main loop.
@@ -145,7 +145,10 @@ fn icons() -> Vec<ksni::Icon> {
     use gtk4::gdk_pixbuf::{InterpType, PixbufLoader};
 
     let loader = PixbufLoader::new();
-    if loader.write(include_bytes!("../assets/app-icon.png")).is_err() {
+    if loader
+        .write(include_bytes!("../assets/app-icon.png"))
+        .is_err()
+    {
         return Vec::new();
     }
     if loader.close().is_err() {
@@ -178,12 +181,7 @@ fn argb_icon(pixbuf: &gtk4::gdk_pixbuf::Pixbuf) -> ksni::Icon {
         for x in 0..width {
             let at = row + x as usize * channels;
             let (red, green, blue, alpha) = if channels >= 4 {
-                (
-                    source[at],
-                    source[at + 1],
-                    source[at + 2],
-                    source[at + 3],
-                )
+                (source[at], source[at + 1], source[at + 2], source[at + 3])
             } else {
                 (source[at], source[at + 1], source[at + 2], 0xff)
             };
@@ -203,20 +201,18 @@ mod tests {
 
     #[test]
     fn icon_conversion_is_argb_with_expected_size() {
-        let pixbuf = gtk4::gdk_pixbuf::Pixbuf::new(
-            gtk4::gdk_pixbuf::Colorspace::Rgb,
-            true,
-            8,
-            2,
-            1,
-        )
-        .expect("pixbuf");
+        let pixbuf =
+            gtk4::gdk_pixbuf::Pixbuf::new(gtk4::gdk_pixbuf::Colorspace::Rgb, true, 8, 2, 1)
+                .expect("pixbuf");
         pixbuf.put_pixel(0, 0, 0x11, 0x22, 0x33, 0x44);
         pixbuf.put_pixel(1, 0, 0xaa, 0xbb, 0xcc, 0xdd);
         let icon = argb_icon(&pixbuf);
         assert_eq!(icon.width, 2);
         assert_eq!(icon.height, 1);
-        assert_eq!(icon.data, vec![0x44, 0x11, 0x22, 0x33, 0xdd, 0xaa, 0xbb, 0xcc]);
+        assert_eq!(
+            icon.data,
+            vec![0x44, 0x11, 0x22, 0x33, 0xdd, 0xaa, 0xbb, 0xcc]
+        );
     }
 
     #[test]

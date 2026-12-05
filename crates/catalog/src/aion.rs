@@ -192,8 +192,8 @@ mod tests {
 
     #[test]
     fn materializes_one_build_per_quantized_gguf() {
-        let family = materialize(&AION, "ggml-org/Aion-1.0-Instruct-2.3B", &files())
-            .expect("materialize");
+        let family =
+            materialize(&AION, "ggml-org/Aion-1.0-Instruct-2.3B", &files()).expect("materialize");
         assert_eq!(family.name, "Aion 1.0 Instruct");
         assert_eq!(family.brand, "Microsoft");
         assert_eq!(family.sizes.len(), 1);

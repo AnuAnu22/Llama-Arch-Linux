@@ -490,7 +490,8 @@ mod tests {
 
     #[test]
     fn file_size_wins_over_parameter_math() {
-        let estimate = ModelMemoryEstimator::estimate(Some("7B"), Some("Q4_K_M"), 4_000_000_000, 4096);
+        let estimate =
+            ModelMemoryEstimator::estimate(Some("7B"), Some("Q4_K_M"), 4_000_000_000, 4096);
         assert_eq!(estimate.weight_bytes, 4_000_000_000);
         assert!(estimate.kv_cache_bytes > 0);
         assert_eq!(estimate.overhead_bytes, 400_000_000);
@@ -532,7 +533,10 @@ mod tests {
             head_count_kv: Some(8),
             key_length: Some(128),
         };
-        assert_eq!(estimate_gguf_kv_cache_bytes(4096, &gqa), 4096 * 32 * 8 * 128 * 2 * 2);
+        assert_eq!(
+            estimate_gguf_kv_cache_bytes(4096, &gqa),
+            4096 * 32 * 8 * 128 * 2 * 2
+        );
 
         let mha = GgufContextInfo {
             head_count: None,
@@ -540,7 +544,10 @@ mod tests {
             key_length: None,
             ..gqa
         };
-        assert_eq!(estimate_gguf_kv_cache_bytes(4096, &mha), 4096 * 32 * 4096 * 2 * 2);
+        assert_eq!(
+            estimate_gguf_kv_cache_bytes(4096, &mha),
+            4096 * 32 * 4096 * 2 * 2
+        );
     }
 
     #[test]

@@ -26,8 +26,8 @@ pub mod presets;
 pub mod snapshot;
 pub mod sse;
 
-use llama_common::DraftHeadKind;
 use llama_common::paths;
+use llama_common::DraftHeadKind;
 
 /// Default port the managed llama server binds to (matches the Windows app).
 pub const DEFAULT_SERVER_PORT: u16 = 9931;
@@ -390,12 +390,7 @@ impl LlamaServer {
         let Some(handle) = &self.handle else {
             return Vec::new();
         };
-        handle
-            .lines()
-            .into_iter()
-            .rev()
-            .take(max_lines)
-            .collect()
+        handle.lines().into_iter().rev().take(max_lines).collect()
     }
 }
 
@@ -527,8 +522,12 @@ mod tests {
     #[test]
     fn api_key_is_required_for_any_non_loopback_bind() {
         assert!(llama_common::server_auth::requires_api_key(Some("0.0.0.0")));
-        assert!(llama_common::server_auth::requires_api_key(Some("192.168.1.42")));
-        assert!(!llama_common::server_auth::requires_api_key(Some("127.0.0.1")));
+        assert!(llama_common::server_auth::requires_api_key(Some(
+            "192.168.1.42"
+        )));
+        assert!(!llama_common::server_auth::requires_api_key(Some(
+            "127.0.0.1"
+        )));
     }
 
     #[test]
@@ -548,7 +547,10 @@ mod tests {
         assert!(!config.full_args().iter().any(|arg| arg == "--model"));
         config.model = Some(PathBuf::from("/models/a.gguf"));
         let args = config.full_args();
-        let position = args.iter().position(|arg| arg == "--model").expect("--model");
+        let position = args
+            .iter()
+            .position(|arg| arg == "--model")
+            .expect("--model");
         assert_eq!(args[position + 1], "/models/a.gguf");
     }
 

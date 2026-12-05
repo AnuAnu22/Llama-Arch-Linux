@@ -119,9 +119,7 @@ impl ListenAddresses {
 
         let mut entries: Vec<ListenAddress> = interfaces
             .into_iter()
-            .filter(|entry| {
-                !entry.name.trim().is_empty() && !entry.address.trim().is_empty()
-            })
+            .filter(|entry| !entry.name.trim().is_empty() && !entry.address.trim().is_empty())
             .collect();
         entries.sort_by(|a, b| {
             a.name
@@ -191,7 +189,13 @@ mod tests {
         let names: Vec<_> = list.iter().map(|entry| entry.name.as_str()).collect();
         assert_eq!(
             names,
-            ["All interfaces", "Localhost", "Ethernet", "Ethernet", "Wi-Fi"]
+            [
+                "All interfaces",
+                "Localhost",
+                "Ethernet",
+                "Ethernet",
+                "Wi-Fi"
+            ]
         );
         let ethernet_addresses: Vec<_> = list
             .iter()
@@ -284,7 +288,13 @@ mod tests {
 
     #[test]
     fn resolve_invalid_values_fall_back_to_loopback() {
-        for configured in ["::1", "not-an-ip", "999.1.1.1", "192.168.1.42 ", "127.0.0.1:9931"] {
+        for configured in [
+            "::1",
+            "not-an-ip",
+            "999.1.1.1",
+            "192.168.1.42 ",
+            "127.0.0.1:9931",
+        ] {
             let resolved = ListenAddresses::resolve(Some(configured), &[]);
             assert!(resolved.fell_back, "{configured}");
             assert_eq!(resolved.address, ListenAddresses::LOCALHOST);

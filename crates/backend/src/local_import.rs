@@ -40,10 +40,7 @@ const DRAFT_PREFIXES: [&str; 3] = ["mtp-", "dspark-", "dflash-"];
 /// draft, shards) when they sit next to the model.
 pub fn import(source_path: &Path, models_dir: &Path) -> Result<ImportResult, String> {
     if !source_path.is_file() {
-        return Err(format!(
-            "model file not found: {}",
-            source_path.display()
-        ));
+        return Err(format!("model file not found: {}", source_path.display()));
     }
 
     let source = if is_mmproj_path(source_path) {
@@ -71,9 +68,7 @@ pub fn collect_model_files(main_file: &Path) -> Result<Vec<PathBuf>, String> {
         .parent()
         .ok_or_else(|| "the model file has no parent directory".to_string())?;
     let shard_base = shard_set_base(main_file);
-    let quant_stem = shard_base
-        .clone()
-        .unwrap_or_else(|| file_stem(main_file));
+    let quant_stem = shard_base.clone().unwrap_or_else(|| file_stem(main_file));
     let main_name = main_file
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -115,10 +110,7 @@ pub fn collect_model_files(main_file: &Path) -> Result<Vec<PathBuf>, String> {
                 Some(existing) => {
                     quant_tag_matches(&name, &quant_stem)
                         && !quant_tag_matches(
-                            &existing
-                                .file_name()
-                                .unwrap_or_default()
-                                .to_string_lossy(),
+                            &existing.file_name().unwrap_or_default().to_string_lossy(),
                             &quant_stem,
                         )
                 }
@@ -159,7 +151,11 @@ pub fn collect_model_files(main_file: &Path) -> Result<Vec<PathBuf>, String> {
 /// True when the path's file name contains "mmproj".
 pub fn is_mmproj_path(path: &Path) -> bool {
     path.file_name()
-        .map(|name| name.to_string_lossy().to_ascii_lowercase().contains("mmproj"))
+        .map(|name| {
+            name.to_string_lossy()
+                .to_ascii_lowercase()
+                .contains("mmproj")
+        })
         .unwrap_or(false)
 }
 
@@ -227,7 +223,11 @@ pub fn resolve_link_target(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn import_single_file(source: &Path, model_id: &str, models_dir: &Path) -> Result<ImportResult, String> {
+fn import_single_file(
+    source: &Path,
+    model_id: &str,
+    models_dir: &Path,
+) -> Result<ImportResult, String> {
     let target = models_dir.join(format!("{model_id}.gguf"));
     if same_file(source, &target) {
         return Ok(ImportResult {
@@ -282,23 +282,17 @@ fn import_model_directory(
             return Ok(ImportResult {
                 outcome: ImportOutcome::AlreadyPresent,
                 model_id: model_id.to_string(),
-                target_path: target_dir.join(
-                    files[0]
-                        .file_name()
-                        .unwrap_or_default(),
-                ),
+                target_path: target_dir.join(files[0].file_name().unwrap_or_default()),
                 replaced_existing: false,
                 file_count: files.len(),
             });
         }
-        std::fs::remove_dir_all(&target_dir).map_err(|error| {
-            format!("could not replace {}: {error}", target_dir.display())
-        })?;
+        std::fs::remove_dir_all(&target_dir)
+            .map_err(|error| format!("could not replace {}: {error}", target_dir.display()))?;
         replaced = true;
     }
-    std::fs::create_dir_all(&target_dir).map_err(|error| {
-        format!("could not create {}: {error}", target_dir.display())
-    })?;
+    std::fs::create_dir_all(&target_dir)
+        .map_err(|error| format!("could not create {}: {error}", target_dir.display()))?;
 
     let mut all_linked = true;
     for source in files {
@@ -395,7 +389,8 @@ fn same_file(left: &Path, right: &Path) -> bool {
 }
 
 fn is_same_content(left: &Path, right: &Path) -> bool {
-    let (Ok(left_meta), Ok(right_meta)) = (std::fs::metadata(left), std::fs::metadata(right)) else {
+    let (Ok(left_meta), Ok(right_meta)) = (std::fs::metadata(left), std::fs::metadata(right))
+    else {
         return false;
     };
     #[cfg(unix)]
@@ -405,8 +400,7 @@ fn is_same_content(left: &Path, right: &Path) -> bool {
             return true;
         }
     }
-    left_meta.len() == right_meta.len()
-        && left_meta.modified().ok() == right_meta.modified().ok()
+    left_meta.len() == right_meta.len() && left_meta.modified().ok() == right_meta.modified().ok()
 }
 
 #[cfg(test)]
@@ -414,10 +408,8 @@ mod tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "llama-import-test-{name}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("llama-import-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

@@ -63,13 +63,9 @@ fn library_candidates() -> Vec<PathBuf> {
         }
     }
     if let Some(home) = std::env::var_os("HOME") {
-        candidates.push(
-            std::path::Path::new(&home).join(".local/lib/libgtk4-layer-shell.so.0"),
-        );
+        candidates.push(std::path::Path::new(&home).join(".local/lib/libgtk4-layer-shell.so.0"));
     }
-    candidates.push(PathBuf::from(
-        "/usr/local/lib/libgtk4-layer-shell.so.0",
-    ));
+    candidates.push(PathBuf::from("/usr/local/lib/libgtk4-layer-shell.so.0"));
     candidates.push(PathBuf::from("/usr/lib/libgtk4-layer-shell.so.0"));
     candidates
 }
@@ -237,9 +233,7 @@ pub fn anchor_bottom_right(window: &gtk4::Window) -> bool {
             let backend = gtk4::gdk::Display::default()
                 .map(|display| display.type_().name().to_string())
                 .unwrap_or_else(|| "no display".to_string());
-            eprintln!(
-                "layer-shell: compositor does not support wlr-layer-shell ({backend})"
-            );
+            eprintln!("layer-shell: compositor does not support wlr-layer-shell ({backend})");
             return false;
         }
         let raw = window.as_ptr() as *mut GtkWindow;
@@ -265,7 +259,10 @@ mod tests {
     #[test]
     fn scrub_preload_removes_only_the_layer_shell_entry() {
         let value = "/usr/lib/libgtk4-layer-shell.so.0 /usr/lib/libfoo.so:bar.so";
-        assert_eq!(scrub_preload(value).as_deref(), Some("/usr/lib/libfoo.so bar.so"));
+        assert_eq!(
+            scrub_preload(value).as_deref(),
+            Some("/usr/lib/libfoo.so bar.so")
+        );
         assert_eq!(
             scrub_preload("/home/u/.local/lib/libgtk4-layer-shell.so.0").as_deref(),
             None

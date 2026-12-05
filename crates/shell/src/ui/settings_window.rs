@@ -206,7 +206,10 @@ impl SettingsWindow {
         folders_card.append(&folder_actions);
         general.append(&folders_card);
 
-        let logs_card = card("Logs", "The managed server's output is written to the log folder.");
+        let logs_card = card(
+            "Logs",
+            "The managed server's output is written to the log folder.",
+        );
         let open_logs = Button::with_label("Open log folder");
         open_logs.connect_clicked(move |_| {
             let path = llama_common::paths::log_dir();
@@ -274,7 +277,8 @@ impl SettingsWindow {
         endpoint_card.append(&api_key_note);
         llama.append(&endpoint_card);
 
-        let idle_values: Rc<Vec<i64>> = Rc::new(IDLE_CHOICES.iter().map(|(_, seconds)| *seconds).collect());
+        let idle_values: Rc<Vec<i64>> =
+            Rc::new(IDLE_CHOICES.iter().map(|(_, seconds)| *seconds).collect());
         let idle_labels: Vec<&str> = IDLE_CHOICES.iter().map(|(label, _)| *label).collect();
         let idle = DropDown::from_strings(&idle_labels);
         let idle_card = card(
@@ -367,7 +371,11 @@ impl SettingsWindow {
         runtime_card.append(&runtime_label);
         llama.append(&runtime_card);
 
-        for (name, page) in [("general", &general), ("identity", &identity), ("llama", &llama)] {
+        for (name, page) in [
+            ("general", &general),
+            ("identity", &identity),
+            ("llama", &llama),
+        ] {
             let scrolled = ScrolledWindow::new();
             scrolled.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
             scrolled.set_child(Some(page));
@@ -511,7 +519,9 @@ impl SettingsWindow {
             .position(|address| address == &settings.listen_address)
             .unwrap_or(0);
         self.form.listen.set_selected(listen_index as u32);
-        self.form.api_key.set_active(settings.require_server_api_key);
+        self.form
+            .api_key
+            .set_active(settings.require_server_api_key);
         let idle_index = self
             .form
             .idle_values
@@ -519,7 +529,9 @@ impl SettingsWindow {
             .position(|seconds| *seconds == settings.idle_unload_seconds)
             .unwrap_or(2);
         self.form.idle.set_selected(idle_index as u32);
-        self.form.max_models.set_value(settings.max_loaded_models as f64);
+        self.form
+            .max_models
+            .set_value(settings.max_loaded_models as f64);
         self.form
             .kv_k
             .set_selected(cache_index(&settings.cache_type_k));
@@ -602,11 +614,15 @@ impl Form {
                 .default_button(1)
                 .build();
             let form = self.clone();
-            dialog.choose(Some(&self.window), None::<&gtk4::gio::Cancellable>, move |answer| {
-                if let Ok(1) = answer {
-                    form.commit(settings.clone(), true);
-                }
-            });
+            dialog.choose(
+                Some(&self.window),
+                None::<&gtk4::gio::Cancellable>,
+                move |answer| {
+                    if let Ok(1) = answer {
+                        form.commit(settings.clone(), true);
+                    }
+                },
+            );
             return;
         }
 
@@ -618,7 +634,8 @@ impl Form {
             crate::autostart::disable()
         };
         if let Err(error) = startup_ok {
-            self.status.set_text(&format!("startup entry failed: {error}"));
+            self.status
+                .set_text(&format!("startup entry failed: {error}"));
             return;
         }
 
@@ -851,24 +868,34 @@ fn pick_folder(window: &ApplicationWindow, entry: &Entry) {
 fn pick_folder_with(window: &ApplicationWindow, action: impl Fn(String) + 'static) {
     let dialog = gtk4::FileDialog::builder().title("Choose a folder").build();
     let window = window.clone();
-    dialog.select_folder(Some(&window), None::<&gtk4::gio::Cancellable>, move |result| {
-        if let Ok(file) = result {
-            if let Some(path) = file.path() {
-                action(path.to_string_lossy().into_owned());
+    dialog.select_folder(
+        Some(&window),
+        None::<&gtk4::gio::Cancellable>,
+        move |result| {
+            if let Ok(file) = result {
+                if let Some(path) = file.path() {
+                    action(path.to_string_lossy().into_owned());
+                }
             }
-        }
-    });
+        },
+    );
 }
 
 /// Opens a file chooser and writes the chosen path into `entry`.
 fn pick_file(window: &ApplicationWindow, entry: &Entry) {
-    let dialog = gtk4::FileDialog::builder().title("Choose llama.cpp executable").build();
+    let dialog = gtk4::FileDialog::builder()
+        .title("Choose llama.cpp executable")
+        .build();
     let entry = entry.clone();
-    dialog.open(Some(window), None::<&gtk4::gio::Cancellable>, move |result| {
-        if let Ok(file) = result {
-            if let Some(path) = file.path() {
-                entry.set_text(&path.to_string_lossy());
+    dialog.open(
+        Some(window),
+        None::<&gtk4::gio::Cancellable>,
+        move |result| {
+            if let Ok(file) = result {
+                if let Some(path) = file.path() {
+                    entry.set_text(&path.to_string_lossy());
+                }
             }
-        }
-    });
+        },
+    );
 }

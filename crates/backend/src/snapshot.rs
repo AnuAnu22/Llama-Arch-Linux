@@ -66,7 +66,10 @@ mod tests {
 
         let mut status = base.clone();
         status.status = "sleeping".to_string();
-        assert!(!snapshots_equal(Some(std::slice::from_ref(&base)), &[status]));
+        assert!(!snapshots_equal(
+            Some(std::slice::from_ref(&base)),
+            &[status]
+        ));
 
         let mut path = base.clone();
         path.path = None;
@@ -74,7 +77,10 @@ mod tests {
 
         let mut source = base.clone();
         source.source = None;
-        assert!(!snapshots_equal(Some(std::slice::from_ref(&base)), &[source]));
+        assert!(!snapshots_equal(
+            Some(std::slice::from_ref(&base)),
+            &[source]
+        ));
 
         let mut can_remove = base.clone();
         can_remove.can_remove = false;

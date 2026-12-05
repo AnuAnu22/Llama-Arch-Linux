@@ -30,7 +30,10 @@ impl HubError {
         match self {
             Self::Search(detail) => detail
                 .strip_prefix("HTTP ")
-                .and_then(|rest| rest.split(|character: char| !character.is_ascii_digit()).next())
+                .and_then(|rest| {
+                    rest.split(|character: char| !character.is_ascii_digit())
+                        .next()
+                })
                 .and_then(|code| code.parse().ok()),
             _ => None,
         }
@@ -131,7 +134,12 @@ pub struct ModelBuild {
 }
 
 impl ModelBuild {
-    pub fn new(quant: impl Into<String>, size: impl Into<String>, size_bytes: u64, repo: impl Into<String>) -> Self {
+    pub fn new(
+        quant: impl Into<String>,
+        size: impl Into<String>,
+        size_bytes: u64,
+        repo: impl Into<String>,
+    ) -> Self {
         Self {
             quant: quant.into(),
             size: size.into(),
@@ -154,7 +162,9 @@ pub struct ModelFamilySize {
 
 impl ModelFamilySize {
     pub fn vision(&self) -> bool {
-        self.input_modalities.iter().any(|m| m.eq_ignore_ascii_case("image"))
+        self.input_modalities
+            .iter()
+            .any(|m| m.eq_ignore_ascii_case("image"))
     }
 }
 
@@ -272,7 +282,11 @@ impl HubClient {
     }
 
     /// Anonymous Hub search, with the given limit.
-    pub fn search_models(&self, query: &str, limit: usize) -> Result<Vec<HubSearchResult>, HubError> {
+    pub fn search_models(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<HubSearchResult>, HubError> {
         self.search_models_page(query, limit, 0)
     }
 
@@ -313,14 +327,22 @@ impl HubClient {
         let body = response
             .into_string()
             .map_err(|error| HubError::Search(error.to_string()))?;
-        serde_json::from_str::<Vec<HubSearchResult>>(&body).map_err(|error| HubError::Search(error.to_string()))
+        serde_json::from_str::<Vec<HubSearchResult>>(&body)
+            .map_err(|error| HubError::Search(error.to_string()))
     }
 
     /// Lists the GGUF files of a repo tree.
-    pub fn list_repo_files(&self, repo: &str, revision: Option<&str>) -> Result<Vec<RepoFile>, HubError> {
+    pub fn list_repo_files(
+        &self,
+        repo: &str,
+        revision: Option<&str>,
+    ) -> Result<Vec<RepoFile>, HubError> {
         let base = self.base_url.trim_end_matches('/');
         let url = match revision {
-            Some(revision) => format!("{base}/api/models/{repo}/tree?revision={}", percent_encode(revision)),
+            Some(revision) => format!(
+                "{base}/api/models/{repo}/tree?revision={}",
+                percent_encode(revision)
+            ),
             None => format!("{base}/api/models/{repo}/tree"),
         };
         let agent = ureq::AgentBuilder::new()
@@ -334,7 +356,9 @@ impl HubClient {
         if let Some(token) = &self.token {
             request = request.set("Authorization", &format!("Bearer {token}"));
         }
-        let response = request.call().map_err(|error| HubError::RepoFiles(error.to_string()))?;
+        let response = request
+            .call()
+            .map_err(|error| HubError::RepoFiles(error.to_string()))?;
 
         let status = response.status();
         if !(200..300).contains(&status) {
@@ -344,7 +368,8 @@ impl HubClient {
         let body = response
             .into_string()
             .map_err(|error| HubError::RepoFiles(error.to_string()))?;
-        let entries: Vec<HubTreeEntry> = serde_json::from_str(&body).map_err(|error| HubError::RepoFiles(error.to_string()))?;
+        let entries: Vec<HubTreeEntry> =
+            serde_json::from_str(&body).map_err(|error| HubError::RepoFiles(error.to_string()))?;
         Ok(entries
             .into_iter()
             .filter(|entry| entry.rfilename.to_ascii_lowercase().ends_with(".gguf"))
@@ -393,7 +418,9 @@ impl HubClient {
         if let Some(token) = &self.token {
             request = request.set("Authorization", &format!("Bearer {token}"));
         }
-        let response = request.call().map_err(|error| HubError::RepoInfo(error.to_string()))?;
+        let response = request
+            .call()
+            .map_err(|error| HubError::RepoInfo(error.to_string()))?;
 
         let status = response.status();
         if !(200..300).contains(&status) {
@@ -421,7 +448,9 @@ impl HubClient {
         if let Some(token) = &self.token {
             request = request.set("Authorization", &format!("Bearer {token}"));
         }
-        let response = request.call().map_err(|error| HubError::RepoInfo(error.to_string()))?;
+        let response = request
+            .call()
+            .map_err(|error| HubError::RepoInfo(error.to_string()))?;
 
         let status = response.status();
         if !(200..300).contains(&status) {
@@ -430,7 +459,8 @@ impl HubClient {
         let body = response
             .into_string()
             .map_err(|error| HubError::RepoInfo(error.to_string()))?;
-        let user: HubUserInfoDto = serde_json::from_str(&body).map_err(|error| HubError::RepoInfo(error.to_string()))?;
+        let user: HubUserInfoDto =
+            serde_json::from_str(&body).map_err(|error| HubError::RepoInfo(error.to_string()))?;
         if user.id.is_empty() {
             return Ok(None);
         }
@@ -486,7 +516,10 @@ mod tests {
     #[test]
     fn with_quant_appends_the_suffix() {
         let repo = Repository::new("org/model-GGUF", "desc", "mit", "4B", "12.1 GB", 12);
-        assert_eq!(repo.with_quant("Q4_K_M").server_model_id, "org/model-GGUF:Q4_K_M");
+        assert_eq!(
+            repo.with_quant("Q4_K_M").server_model_id,
+            "org/model-GGUF:Q4_K_M"
+        );
     }
 
     #[test]

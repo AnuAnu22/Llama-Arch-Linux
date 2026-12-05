@@ -8,11 +8,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use llama_backend::LlamaServer;
-use llama_backend::LlamaServerConfig;
 use llama_backend::fit::{HardwareFitHeuristic, HardwareFitVerdict};
 use llama_backend::memory::{self, LlamaDevice};
 use llama_backend::presets::PresetConfig;
+use llama_backend::LlamaServer;
+use llama_backend::LlamaServerConfig;
 use llama_backend::ServerStatus;
 
 use crate::settings::Settings;
@@ -338,7 +338,11 @@ impl FlyoutState {
             entry.paused
         };
         if was_paused {
-            let installed = self.installed.borrow().iter().any(|model| model.id == model_id);
+            let installed = self
+                .installed
+                .borrow()
+                .iter()
+                .any(|model| model.id == model_id);
             if !installed {
                 let config = self.server.borrow().config().clone();
                 let _ = llama_backend::models::delete_model(&config, model_id);
@@ -358,7 +362,9 @@ impl FlyoutState {
             let mut settings = self.settings.borrow_mut();
             match context {
                 Some(context) if context > 0 => {
-                    settings.model_context_lengths.insert(model_id.to_string(), context);
+                    settings
+                        .model_context_lengths
+                        .insert(model_id.to_string(), context);
                 }
                 _ => {
                     settings.model_context_lengths.remove(model_id);
@@ -401,7 +407,11 @@ impl FlyoutState {
         crate::app::write_preset_file(&self.settings.borrow())
     }
 
-    pub fn start_download(&self, model_id: String, subtitle: Option<crate::ui::widgets::ProgressText>) {
+    pub fn start_download(
+        &self,
+        model_id: String,
+        subtitle: Option<crate::ui::widgets::ProgressText>,
+    ) {
         let handle = llama_backend::download::DownloadHandle::start(
             self.server.borrow().config().clone(),
             model_id.clone(),
@@ -487,9 +497,7 @@ impl FlyoutState {
 
     /// The active downloads as `(model id, subtitle)` pairs, creating the
     /// subtitle widget on first use so the row can show progress.
-    pub fn download_rows(
-        &self,
-    ) -> Vec<(String, crate::ui::widgets::ProgressText, bool)> {
+    pub fn download_rows(&self) -> Vec<(String, crate::ui::widgets::ProgressText, bool)> {
         let mut downloads = self.downloads.borrow_mut();
         let mut rows = Vec::with_capacity(downloads.len());
         for (model_id, entry) in downloads.iter_mut() {

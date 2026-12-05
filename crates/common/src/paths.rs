@@ -7,7 +7,9 @@ use std::path::PathBuf;
 
 /// The user's home directory, when it can be determined.
 pub fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").filter(|value| !value.is_empty()).map(PathBuf::from)
+    std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
 }
 
 /// Per-user state directory (`$XDG_STATE_HOME/llama`).
@@ -75,7 +77,10 @@ mod tests {
 
     #[test]
     fn state_dir_ends_with_llama() {
-        assert_eq!(state_dir().file_name().and_then(|n| n.to_str()), Some("llama"));
+        assert_eq!(
+            state_dir().file_name().and_then(|n| n.to_str()),
+            Some("llama")
+        );
     }
 
     #[test]

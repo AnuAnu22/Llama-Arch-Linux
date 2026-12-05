@@ -152,7 +152,8 @@ mod tests {
             },
         );
         let ini = render(&preset);
-        assert!(ini.contains("[local-model]\nmodel = /models/local.gguf\nmmproj = /models/mmproj.gguf\n"));
+        assert!(ini
+            .contains("[local-model]\nmodel = /models/local.gguf\nmmproj = /models/mmproj.gguf\n"));
         assert!(ini.contains("[org/a-GGUF:Q4_K_M]\nctx-size = 8192\nspec-type = draft-simple\n"));
     }
 

@@ -118,29 +118,58 @@ impl Settings {
                 if !key.is_empty() {
                     settings.server_api_key = key;
                 }
-                settings.cache_directory = value["CacheDirectory"].as_str().map(str::to_string).unwrap_or_default();
-                settings.server_port = value["ServerPort"].as_u64().map(|port| port.clamp(1, 65535) as u16).unwrap_or(9931);
-                settings.listen_address = value["ListenAddress"].as_str().map(str::to_string).unwrap_or_else(|| "127.0.0.1".to_string());
-                settings.require_server_api_key = value["RequireServerApiKey"].as_bool().unwrap_or(false);
+                settings.cache_directory = value["CacheDirectory"]
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_default();
+                settings.server_port = value["ServerPort"]
+                    .as_u64()
+                    .map(|port| port.clamp(1, 65535) as u16)
+                    .unwrap_or(9931);
+                settings.listen_address = value["ListenAddress"]
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| "127.0.0.1".to_string());
+                settings.require_server_api_key =
+                    value["RequireServerApiKey"].as_bool().unwrap_or(false);
                 settings.idle_unload_seconds = value["IdleUnloadSeconds"].as_i64().unwrap_or(300);
                 settings.max_loaded_models = value["MaxLoadedModels"].as_i64().unwrap_or(0);
-                settings.cache_type_k = value["CacheTypeK"].as_str().map(str::to_string).unwrap_or_else(|| "f16".to_string());
-                settings.cache_type_v = value["CacheTypeV"].as_str().map(str::to_string).unwrap_or_else(|| "f16".to_string());
-                settings.custom_serve_arguments = value["CustomServeArguments"].as_str().map(str::to_string).unwrap_or_default();
+                settings.cache_type_k = value["CacheTypeK"]
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| "f16".to_string());
+                settings.cache_type_v = value["CacheTypeV"]
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| "f16".to_string());
+                settings.custom_serve_arguments = value["CustomServeArguments"]
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_default();
                 settings.launch_at_startup = value["LaunchAtStartup"].as_bool().unwrap_or(false);
                 settings.tray_hint_shown = value["TrayHintShown"].as_bool().unwrap_or(false);
-                settings.model_context_lengths = value["ModelContextLengths"].as_object().map(|object| {
-                    object
-                        .iter()
-                        .filter_map(|(key, value)| value.as_i64().map(|context| (key.clone(), context)))
-                        .collect()
-                }).unwrap_or_default();
-                settings.model_speculative_types = value["ModelSpeculativeTypes"].as_object().map(|object| {
-                    object
-                        .iter()
-                        .filter_map(|(key, value)| value.as_str().map(|kind| (key.clone(), kind.to_string())))
-                        .collect()
-                }).unwrap_or_default();
+                settings.model_context_lengths = value["ModelContextLengths"]
+                    .as_object()
+                    .map(|object| {
+                        object
+                            .iter()
+                            .filter_map(|(key, value)| {
+                                value.as_i64().map(|context| (key.clone(), context))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                settings.model_speculative_types = value["ModelSpeculativeTypes"]
+                    .as_object()
+                    .map(|object| {
+                        object
+                            .iter()
+                            .filter_map(|(key, value)| {
+                                value.as_str().map(|kind| (key.clone(), kind.to_string()))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 settings.model_folders = value["ModelFolders"]
                     .as_array()
                     .map(|items| {
@@ -150,7 +179,10 @@ impl Settings {
                             .collect()
                     })
                     .unwrap_or_default();
-                settings.server_binary = value["ServerBinary"].as_str().map(str::to_string).unwrap_or_default();
+                settings.server_binary = value["ServerBinary"]
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_default();
                 return settings;
             }
         }

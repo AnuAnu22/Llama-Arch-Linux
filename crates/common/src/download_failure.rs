@@ -102,7 +102,8 @@ pub fn classify(
     if matches_any(detail, DISK_FULL_PATTERNS) {
         return create(DownloadFailureKind::DiskFull, raw_detail);
     }
-    if matches_any(detail, CONNECTION_LOST_PATTERNS) || is_exception(exception_type, "SocketException")
+    if matches_any(detail, CONNECTION_LOST_PATTERNS)
+        || is_exception(exception_type, "SocketException")
     {
         return create(DownloadFailureKind::ConnectionLost, raw_detail);
     }
@@ -191,7 +192,11 @@ fn create(kind: DownloadFailureKind, raw_detail: Option<String>) -> DownloadFail
 mod tests {
     use super::*;
 
-    fn kind(status: Option<u16>, detail: Option<&str>, exception: Option<&str>) -> DownloadFailureKind {
+    fn kind(
+        status: Option<u16>,
+        detail: Option<&str>,
+        exception: Option<&str>,
+    ) -> DownloadFailureKind {
         classify(status, detail, exception).kind
     }
 
@@ -208,7 +213,10 @@ mod tests {
 
     #[test]
     fn other_4xx_status_maps_to_request_rejected() {
-        assert_eq!(kind(Some(400), None, None), DownloadFailureKind::RequestRejected);
+        assert_eq!(
+            kind(Some(400), None, None),
+            DownloadFailureKind::RequestRejected
+        );
     }
 
     #[test]
@@ -249,7 +257,11 @@ mod tests {
             "ENOSPC: failed to write",
             "Disk full while writing",
         ] {
-            assert_eq!(kind(None, Some(detail), None), DownloadFailureKind::DiskFull, "{detail}");
+            assert_eq!(
+                kind(None, Some(detail), None),
+                DownloadFailureKind::DiskFull,
+                "{detail}"
+            );
         }
     }
 
@@ -280,7 +292,11 @@ mod tests {
             "You are not logged in",
             "Download 'https://huggingface.co/x/y' failed with status code: 401",
         ] {
-            assert_eq!(kind(None, Some(detail), None), DownloadFailureKind::Gated, "{detail}");
+            assert_eq!(
+                kind(None, Some(detail), None),
+                DownloadFailureKind::Gated,
+                "{detail}"
+            );
         }
     }
 
@@ -292,7 +308,11 @@ mod tests {
             "model does not exist",
             "GET failed (404): nope",
         ] {
-            assert_eq!(kind(None, Some(detail), None), DownloadFailureKind::NotFound, "{detail}");
+            assert_eq!(
+                kind(None, Some(detail), None),
+                DownloadFailureKind::NotFound,
+                "{detail}"
+            );
         }
     }
 
@@ -343,9 +363,24 @@ mod tests {
         let cases = [
             (Some(401), None, None, DownloadFailureKind::Gated),
             (Some(404), None, None, DownloadFailureKind::NotFound),
-            (None, Some("no space left on device"), None, DownloadFailureKind::DiskFull),
-            (None, None, Some("SocketException"), DownloadFailureKind::ConnectionLost),
-            (None, Some("Server is not running"), None, DownloadFailureKind::ServerNotRunning),
+            (
+                None,
+                Some("no space left on device"),
+                None,
+                DownloadFailureKind::DiskFull,
+            ),
+            (
+                None,
+                None,
+                Some("SocketException"),
+                DownloadFailureKind::ConnectionLost,
+            ),
+            (
+                None,
+                Some("Server is not running"),
+                None,
+                DownloadFailureKind::ServerNotRunning,
+            ),
             (Some(400), None, None, DownloadFailureKind::RequestRejected),
             (None, None, None, DownloadFailureKind::Unknown),
         ];

@@ -112,7 +112,9 @@ pub fn sha256_hex(data: &[u8]) -> String {
 pub fn describe(verdict: InstallScriptVerdict) -> &'static str {
     match verdict {
         InstallScriptVerdict::HttpError => "the server returned a non-200 response",
-        InstallScriptVerdict::Redirected => "the server redirected the download (redirects are refused)",
+        InstallScriptVerdict::Redirected => {
+            "the server redirected the download (redirects are refused)"
+        }
         InstallScriptVerdict::WrongUri => "the response did not come from the pinned installer URL",
         InstallScriptVerdict::TooLarge => "the script exceeds the size limit",
         InstallScriptVerdict::Ok => "the response was accepted",
@@ -212,7 +214,9 @@ mod tests {
             hash,
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
-        assert!(hash.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert!(hash
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
     }
 
     #[test]

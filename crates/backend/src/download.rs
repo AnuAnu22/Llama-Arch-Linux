@@ -119,7 +119,9 @@ fn run_download(
     let sse = match sse {
         Ok(response) => response,
         Err(error) => {
-            let _ = sender.send(DownloadEvent::Failed(format!("event stream unavailable: {error}")));
+            let _ = sender.send(DownloadEvent::Failed(format!(
+                "event stream unavailable: {error}"
+            )));
             return;
         }
     };
@@ -359,8 +361,7 @@ mod tests {
             let _ = write!(stream, "data: {progress}\n\n");
             let _ = stream.flush();
             std::thread::sleep(hold_open);
-            let finished =
-                json!({ "event": "download_finished", "model": model_id, "data": {} });
+            let finished = json!({ "event": "download_finished", "model": model_id, "data": {} });
             let _ = write!(stream, "data: {finished}\n\n");
             let _ = stream.flush();
         } else {

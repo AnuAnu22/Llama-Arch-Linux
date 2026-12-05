@@ -152,8 +152,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let year_of_era = year - era * 400;
     let month_prime = (month + 9) % 12;
     let day_of_year = (153 * month_prime + 2) / 5 + day - 1;
-    let day_of_era =
-        year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
     era * 146_097 + day_of_era - 719_468
 }
 
@@ -181,7 +180,12 @@ pub fn meta_text(result: &HubSearchResult, now_unix: i64) -> String {
 mod tests {
     use super::*;
 
-    fn result(id: &str, downloads: i64, likes: i64, last_modified: Option<&str>) -> HubSearchResult {
+    fn result(
+        id: &str,
+        downloads: i64,
+        likes: i64,
+        last_modified: Option<&str>,
+    ) -> HubSearchResult {
         HubSearchResult {
             id: id.to_string(),
             downloads,
@@ -192,10 +196,16 @@ mod tests {
 
     #[test]
     fn repo_ids_split_on_the_last_slash() {
-        assert_eq!(split_repo_id("ggml-org/gemma-3-4b-it-GGUF"), ("ggml-org", "gemma-3-4b-it-GGUF"));
+        assert_eq!(
+            split_repo_id("ggml-org/gemma-3-4b-it-GGUF"),
+            ("ggml-org", "gemma-3-4b-it-GGUF")
+        );
         assert_eq!(split_repo_id("org/nested/repo"), ("org/nested", "repo"));
         assert_eq!(split_repo_id("bare-repo"), ("", "bare-repo"));
-        assert_eq!(display_name("unsloth/Inkling-2-Mini-GGUF"), "Inkling-2-Mini-GGUF");
+        assert_eq!(
+            display_name("unsloth/Inkling-2-Mini-GGUF"),
+            "Inkling-2-Mini-GGUF"
+        );
         assert_eq!(author("unsloth/Inkling-2-Mini-GGUF"), "unsloth");
     }
 
@@ -298,11 +308,14 @@ mod tests {
         let year_of_era =
             (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
         let year = year_of_era + era * 400;
-        let day_of_year =
-            day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+        let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
         let month_prime = (5 * day_of_year + 2) / 153;
         let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
-        let month = if month_prime < 10 { month_prime + 3 } else { month_prime - 9 };
+        let month = if month_prime < 10 {
+            month_prime + 3
+        } else {
+            month_prime - 9
+        };
         let year = if month <= 2 { year + 1 } else { year };
         (year, month, day)
     }

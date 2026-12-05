@@ -190,8 +190,7 @@ fn select_explicit(builds: &[Repository], requested: &str) -> Option<Repository>
     let compatible: Vec<&Repository> = builds
         .iter()
         .filter(|build| {
-            extract_quant_tag(&build.quant)
-                .is_some_and(|tag| tag.eq_ignore_ascii_case(&canonical))
+            extract_quant_tag(&build.quant).is_some_and(|tag| tag.eq_ignore_ascii_case(&canonical))
         })
         .collect();
     if compatible.is_empty() {
@@ -207,7 +206,8 @@ fn preferred_pick<'a>(pool: &[&'a Repository]) -> Option<&'a Repository> {
             .iter()
             .copied()
             .filter(|build| {
-                extract_quant_tag(&build.quant).is_some_and(|candidate| candidate.eq_ignore_ascii_case(tag))
+                extract_quant_tag(&build.quant)
+                    .is_some_and(|candidate| candidate.eq_ignore_ascii_case(tag))
             })
             .collect();
         if !tagged.is_empty() {
@@ -332,7 +332,10 @@ mod tests {
         ];
         let builds = builds_for("org/model-GGUF", &files);
         assert_eq!(builds.len(), 2);
-        let q4 = builds.iter().find(|build| build.quant == "Q4_K_M").expect("q4");
+        let q4 = builds
+            .iter()
+            .find(|build| build.quant == "Q4_K_M")
+            .expect("q4");
         assert_eq!(q4.size_bytes, 250);
         assert_eq!(q4.size, "250 B");
         assert_eq!(q4.server_model_id, "org/model-GGUF:Q4_K_M");

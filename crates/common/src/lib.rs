@@ -32,10 +32,14 @@ pub mod web_origin_policy;
 pub use argument_tokenizer::{tokenize, TokenizeError};
 pub use deep_link::{DeepLinkKind, DeepLinkRequest};
 pub use disk_space::{has_enough_space, try_get_available_free_bytes};
-pub use download_failure::{classify as classify_download_failure, DownloadFailure, DownloadFailureKind};
+pub use download_failure::{
+    classify as classify_download_failure, DownloadFailure, DownloadFailureKind,
+};
 pub use draft_heads::DraftHeadKind;
 pub use gguf_file::{first_gguf_path, has_gguf_magic, is_gguf};
-pub use hub_search_failure::{classify as classify_hub_search_failure, HubSearchFailure, HubSearchFailureKind};
+pub use hub_search_failure::{
+    classify as classify_hub_search_failure, HubSearchFailure, HubSearchFailureKind,
+};
 pub use instance_handoff::{HandoffKind, HandoffRequest};
 pub use listen_addresses::{ListenAddress, ListenAddresses, ResolvedAddress};
 pub use model_download_progress::{ModelDownloadProgress, ModelDownloadProgressAccumulator};
