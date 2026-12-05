@@ -18,10 +18,15 @@ name: Release
 # STORE_NO_COMMIT defaults to draft-only; set the variable to false explicitly
 # to commit a submission to certification.
 
+# Linux is the primary product and owns the plain `vX.Y.Z` tag namespace: such
+# a tag must publish the GTK4 archives (linux-release.yml) and nothing else.
+# The Windows MSIX pipeline therefore listens on `windows-v*` tags so the two
+# can never race for the same GitHub Release. It also stays available via
+# workflow_dispatch.
 on:
   push:
     tags:
-      - 'v*'
+      - 'windows-v*'
   workflow_dispatch:
 
 permissions:
@@ -148,7 +153,7 @@ jobs:
   store_bundle:
     name: Create unsigned Microsoft Store bundle
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/windows-v')
     runs-on: windows-latest
     env:
       STORE_PUBLISHER: ${{ vars.PARTNER_CENTER_PUBLISHER_ID }}
@@ -278,8 +283,9 @@ jobs:
   store:
     name: Publish to Microsoft Store
     needs: [release, store_bundle]
-    # Version tags only — a manual dispatch from a branch must never submit.
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Windows version tags only — a manual dispatch from a branch must never
+    # submit.
+    if: startsWith(github.ref, 'refs/tags/windows-v')
     runs-on: windows-latest
     # Human gate: add required reviewers to the "microsoft-store" environment
     # in repo settings so every Store submission gets a go-ahead before it

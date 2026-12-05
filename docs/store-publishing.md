@@ -1,13 +1,14 @@
 # Publishing to the Microsoft Store from GitHub Releases
 
 The release pipeline (`release.yml`) submits the signed `.msixbundle` to the
-Microsoft Store after the GitHub Release is created: push a `v*` tag → tests +
-MSIX build → Trusted Signing → `.msixbundle` → GitHub Release → **Partner
-Center submission**.
+Microsoft Store after the GitHub Release is created: push a `windows-v*` tag →
+tests + MSIX build → Trusted Signing → `.msixbundle` → GitHub Release →
+**Partner Center submission**. Plain `v*` tags belong to the Linux release
+(`linux-release.yml`), so the two pipelines never touch the same release.
 
-The Store job is gated twice: it only runs for version tags, and it waits on
-the `microsoft-store` GitHub environment (see below) so a human approves every
-submission before it enters certification.
+The Store job is gated twice: it only runs for `windows-v*` tags, and it waits
+on the `microsoft-store` GitHub environment (see below) so a human approves
+every submission before it enters certification.
 
 The plumbing uses Microsoft's official
 [Store Developer CLI (`msstore`)](https://github.com/microsoft/msstore-cli),

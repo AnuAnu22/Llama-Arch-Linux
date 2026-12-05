@@ -35,6 +35,10 @@ jobs:
     container: archlinux:base-devel
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # A tag push checks out that tag; a manual dispatch checks out the
+          # tag named in the input, never the default branch.
+          ref: ${{ github.event.inputs.tag || github.ref }}
 
       - name: Install toolchain and GTK/WebKit headers
         run: |
@@ -57,8 +61,12 @@ jobs:
         run: cargo test --workspace
 
       - name: Package
+        env:
+          # Tag names are attacker-controllable; pass through env rather than
+          # interpolating into the script body.
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          VERSION="${GITHUB_REF_NAME#v}" scripts/package-linux.sh
+          VERSION="${TAG#v}" scripts/package-linux.sh
           ./target/package/llama-app/llama-app --version
 
       - name: Upload archive

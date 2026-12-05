@@ -125,7 +125,8 @@ jobs:
           restore-keys: windows-nuget-
 
       # Release builds only (inputs.tag set): derive a 4-part package version
-      # from the git tag (v1.2.3 -> 1.2.3.0) and patch Package.appxmanifest so
+      # from the git tag (windows-v1.2.3 or v1.2.3 -> 1.2.3.0) and patch
+      # Package.appxmanifest so
       # all architectures share one identity. MSIX versions are numeric-only:
       # any SemVer prerelease suffix (v0.0.6-alpha) must be dropped or MakeAppx
       # schema validation fails. A non-version ref (manual dispatch from a
@@ -140,11 +141,11 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           $tag = $env:TAG
-          if ($tag -notmatch '^v?\d+(\.\d+)*(-.*)?$') {
+          if ($tag -notmatch '^(windows-)?v?\d+(\.\d+)*(-.*)?$') {
             Write-Host "::warning::Ref '$tag' is not a version tag — keeping the committed manifest version."
             exit 0
           }
-          $tag = $tag -replace '^v','' -replace '-.*$',''
+          $tag = $tag -replace '^(windows-)?v','' -replace '-.*$',''
           $parts = $tag.Split('.')
           while ($parts.Count -lt 4) { $parts += '0' }
           $v4 = ($parts[0..3] -join '.')

@@ -3,10 +3,10 @@ name: Publish
 # Manual, on-demand publish of loose-file (non-MSIX) zip builds per
 # architecture — a debugging/inspection artifact, NOT the release channel.
 #
-# Intentionally workflow_dispatch-only: version tags are owned by release.yml
-# (signed MSIX bundle). Previously both workflows triggered on 'v*' tags and
-# BOTH created a GitHub Release on the same tag — racing to attach unsigned
-# zips vs the signed bundle to the same release.
+# Intentionally workflow_dispatch-only. Plain `v*` tags are owned by the Linux
+# release (linux-release.yml); the Windows signed bundle lives on
+# `windows-v*` tags. Keeping this off both namespaces means no workflow can
+# race another for the same GitHub Release.
 
 on:
   workflow_dispatch:

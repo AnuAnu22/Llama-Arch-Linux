@@ -1,19 +1,38 @@
 name: CI
 
-# Continuous integration: build & test on every push/PR to main.
-# Produces UNSIGNED MSIX artifacts for review. Signing only happens in
-# release.yml (on version tags) to conserve the Trusted Signing quota and to
-# keep signing secrets away from forked PR builds.
+# Continuous integration for the Windows app (the Linux port has its own
+# linux-ci.yml on Arch). Produces UNSIGNED MSIX artifacts for review.
 #
-# All actual work lives in the reusable _build.yml (shared with release.yml,
-# so the two can never drift apart): tests first, then MSIX packaging only
-# if they pass.
+# `main` is the Linux product branch, so this only runs when a change actually
+# touches Windows sources; a Rust-only commit must not spin up two Windows
+# runners. All actual work lives in the reusable _build.yml (shared with
+# release.yml, so the two can never drift apart): tests first, then MSIX
+# packaging only if they pass.
 
 on:
   push:
     branches: [main]
+    paths: &windows-paths
+      - '**/*.cs'
+      - '**/*.csproj'
+      - '**/*.sln'
+      - '**/*.slnx'
+      - '**/*.xaml'
+      - '**/*.manifest'
+      - '**/*.appxmanifest'
+      - '**/*.props'
+      - '**/*.targets'
+      - '**/global.json'
+      - '**/packages.lock.json'
+      - 'Assets/**'
+      - 'Properties/**'
+      - 'packaging/**'
+      - '.github/workflows/_build.yml'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/release.yml'
   pull_request:
     branches: [main]
+    paths: *windows-paths
   workflow_dispatch:
 
 permissions:
