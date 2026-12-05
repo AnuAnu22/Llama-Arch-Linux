@@ -1,7 +1,7 @@
 //! Fluent-like dark-theme stylesheet for the GTK4 shell surfaces.
 
-use gtk4::CssProvider;
 use gtk4::gdk::Display;
+use gtk4::CssProvider;
 
 /// The app palette in the default (dark) Fluent accent family.
 const DARK: &str = "
@@ -25,15 +25,21 @@ window.llama-flyout {
   color: @llama-fg;
 }
 
+/* One continuous panel, like the macOS menu: no inner card chrome. The
+   surface stays slightly translucent so it reads as a popover rather than a
+   solid app window; GTK cannot sample the desktop behind it, so the alpha is
+   kept high enough for text contrast on any wallpaper. */
 .llama-surface {
-  background-color: #2D2D30;
-  border: 1px solid @llama-card-stroke;
-  border-radius: 8px;
+  font-family: \"Adwaita Sans\", \"Inter\", \"Cantarell\", \"Noto Sans\", sans-serif;
+  background-color: #1B1B1D;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 12px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 .llama-heading {
-  font-size: 13px;
-  font-weight: bold;
+  font-size: 11px;
+  font-weight: 700;
   color: @llama-fg-secondary;
 }
 
@@ -104,7 +110,9 @@ window.llama-flyout {
 }
 
 .llama-dot {
-  border-radius: 50%;
+  min-width: 8px;
+  min-height: 8px;
+  border-radius: 9999px;
   background-color: @llama-muted;
 }
 
@@ -126,12 +134,17 @@ window.llama-flyout {
 
 .llama-row {
   background: transparent;
-  border-radius: 4px;
-  padding: 8px 6px;
+  border-radius: 7px;
+  padding: 6px 8px;
+  transition: background-color 120ms ease;
 }
 
 .llama-row:hover {
-  background-color: @llama-subtle;
+  background-color: rgba(255, 255, 255, 0.055);
+}
+
+.llama-row:active {
+  background-color: rgba(255, 255, 255, 0.085);
 }
 
 /* The row's navigation hit target: transparent chrome so the row itself
@@ -150,8 +163,9 @@ window.llama-flyout {
 }
 
 .llama-logo-tile {
-  background-color: @llama-control;
-  border-radius: 4px;
+  background-color: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.045);
+  border-radius: 7px;
 }
 
 .llama-logo-button {
@@ -169,7 +183,7 @@ window.llama-flyout {
 }
 
 .llama-installed-title {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
   color: @llama-fg;
 }
@@ -181,12 +195,12 @@ window.llama-flyout {
 }
 
 .llama-row-separator {
-  font-size: 12px;
+  font-size: 11px;
   color: @llama-fg-tertiary;
 }
 
 .llama-row-meta {
-  font-size: 12px;
+  font-size: 11px;
   color: @llama-fg-secondary;
 }
 
@@ -237,9 +251,12 @@ window.llama-flyout {
 .llama-icon-button {
   background: transparent;
   border: none;
-  padding: 6px;
-  border-radius: 4px;
+  padding: 5px;
+  min-width: 28px;
+  min-height: 28px;
+  border-radius: 6px;
   color: @llama-fg-secondary;
+  transition: background-color 120ms ease;
 }
 
 .llama-icon-button:hover {
@@ -253,9 +270,30 @@ window.llama-flyout {
 .llama-search {
   font-size: 13px;
   color: @llama-fg;
-  background-color: rgba(255, 255, 255, 0.08);
-  border-radius: 4px;
-  padding: 6px 8px;
+  background-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 8px;
+  padding: 5px 10px;
+  min-height: 30px;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.llama-search:focus-within {
+  background-color: rgba(255, 255, 255, 0.085);
+  border-color: rgba(76, 141, 255, 0.55);
+}
+
+.llama-search text {
+  background: transparent;
+  color: @llama-fg;
+}
+
+.llama-search placeholder {
+  color: @llama-fg-tertiary;
+}
+
+.llama-fade {
+  background: transparent;
 }
 
 .llama-detail-scroll {
@@ -321,10 +359,35 @@ window.llama-settings {
   padding: 14px 16px;
 }
 
-/* The flyout's card keeps the Windows 8x10 inner inset; the settings
-   windows use the roomier 16x14 above. */
+/* The flyout is one continuous surface; the Windows card chrome is dropped
+   here so rows float on the panel like the macOS menu. Settings windows keep
+   the roomier card below. */
 .llama-card.llama-flyout-card {
-  padding: 10px 8px;
+  background: transparent;
+  border: none;
+  padding: 2px 6px 4px 6px;
+}
+
+.llama-footer {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  padding: 7px 0 0 0;
+}
+
+.llama-footer-version {
+  font-size: 11px;
+  font-weight: 600;
+  color: @llama-fg-secondary;
+}
+
+.llama-footer-runtime {
+  font-size: 11px;
+  color: @llama-fg-tertiary;
+}
+
+.llama-footer .llama-icon-button {
+  padding: 3px;
+  min-width: 22px;
+  min-height: 22px;
 }
 
 /* Slim, quiet scrollbars: the models list and Hub results reserve a
@@ -342,11 +405,24 @@ scrollbar.vertical {
 scrollbar.vertical trough {
   background: transparent;
   border: none;
+  margin: 0;
+  min-width: 10px;
 }
 
 scrollbar.vertical slider {
   min-width: 6px;
   min-height: 32px;
+  margin: 0;
+  border: none;
+  border-radius: 3px;
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
+scrollbar.horizontal slider {
+  min-width: 32px;
+  min-height: 6px;
+  margin: 0;
+  border: none;
   border-radius: 3px;
   background-color: rgba(255, 255, 255, 0.16);
 }

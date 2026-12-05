@@ -227,9 +227,7 @@ fn install_from_query(query: Option<&str>) -> DeepLinkRequest {
 }
 
 fn prompt_from_query(query: Option<&str>) -> Option<String> {
-    let Some(query) = query else {
-        return None;
-    };
+    let query = query?;
     if query.len() <= 1 {
         return None;
     }
@@ -244,9 +242,7 @@ fn prompt_from_query(query: Option<&str>) -> Option<String> {
         if !key.eq_ignore_ascii_case("prompt") {
             continue;
         }
-        let Some(value) = decode(value_raw) else {
-            return None;
-        };
+        let value = decode(value_raw)?;
         if value.len() > MAX_PROMPT_CHARS {
             return None;
         }
@@ -290,10 +286,7 @@ mod tests {
         let link = parse(Some(
             "llama://chat?prompt=a%26b%3Dc%2Bd%3Fe%3D%2520%22quoted%22",
         ));
-        assert_eq!(
-            link.prompt.as_deref(),
-            Some("a&b=c+d?e=%20\"quoted\"")
-        );
+        assert_eq!(link.prompt.as_deref(), Some("a&b=c+d?e=%20\"quoted\""));
     }
 
     #[test]
@@ -325,10 +318,7 @@ mod tests {
                 "llama://model/MiMo-V2.6-Distill-Qwen-9B-Q8_0.gguf",
                 "MiMo-V2.6-Distill-Qwen-9B-Q8_0.gguf",
             ),
-            (
-                "llama://MODEL/ggml-org%2Frepo%3AQ4_0",
-                "ggml-org/repo:Q4_0",
-            ),
+            ("llama://MODEL/ggml-org%2Frepo%3AQ4_0", "ggml-org/repo:Q4_0"),
         ];
         for (uri, expected) in cases {
             let link = parse(Some(uri));
@@ -356,12 +346,24 @@ mod tests {
     #[test]
     fn install_links_produce_install_requests() {
         let cases = [
-            ("llama://install?repo=unsloth/flint-GGUF", "unsloth/flint-GGUF"),
-            ("llama://install?repo=unsloth%2Fflint-GGUF", "unsloth/flint-GGUF"),
+            (
+                "llama://install?repo=unsloth/flint-GGUF",
+                "unsloth/flint-GGUF",
+            ),
+            (
+                "llama://install?repo=unsloth%2Fflint-GGUF",
+                "unsloth/flint-GGUF",
+            ),
             ("llama://install/?repo=gpt2", "gpt2"),
-            ("llama://INSTALL?repo=Mixed-Case_Repo.1/x", "Mixed-Case_Repo.1/x"),
+            (
+                "llama://INSTALL?repo=Mixed-Case_Repo.1/x",
+                "Mixed-Case_Repo.1/x",
+            ),
             ("LLAMA://install?repo=org/name", "org/name"),
-            ("llama://install?repo=first/one&repo=second/two", "first/one"),
+            (
+                "llama://install?repo=first/one&repo=second/two",
+                "first/one",
+            ),
             ("llama://install?repo=org/name&other=ignored", "org/name"),
             ("llama://install?repo=org/name&quant=", "org/name"),
         ];
@@ -380,9 +382,15 @@ mod tests {
         let cases = [
             ("llama://install?repo=org/name&quant=Q4_K_M", "Q4_K_M"),
             ("llama://install?repo=org%2Fname&quant=Q4%5FK%5FM", "Q4_K_M"),
-            ("llama://install?quant=UD-Q4_K_XL&repo=org/name", "UD-Q4_K_XL"),
+            (
+                "llama://install?quant=UD-Q4_K_XL&repo=org/name",
+                "UD-Q4_K_XL",
+            ),
             ("llama://install?repo=org/name&quant=bf16", "bf16"),
-            ("llama://install?repo=org/name&quant=Q8_0&quant=Q4_K_M", "Q8_0"),
+            (
+                "llama://install?repo=org/name&quant=Q8_0&quant=Q4_K_M",
+                "Q8_0",
+            ),
         ];
         for (uri, expected) in cases {
             let link = parse(Some(uri));

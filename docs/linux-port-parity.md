@@ -184,11 +184,49 @@ name is offered as “Open with Llama”.
 | Mica acrylic + rounded corners | CSS/backdrop approximation; compositor blur per DE | ➖ |
 | WinRT activation/share | xdg-desktop-portal + scheme handler | ➖ |
 | DPAPI | Secret Service / keyring | ➖ |
-| MSIX / Store | native package (AUR/deb/rpm/AppImage/Flatpak) | ➖ |
+| MSIX / Store | script installer + GitHub release archives (x86_64/aarch64) | ➖ |
 | Windows toast richness | `org.freedesktop.Notifications` actions | ➖ |
 | ARM64 Windows target | native aarch64 Linux target | ➖ |
 
-## Build requirements
+## Distribution and installation
+
+The Windows app ships as a signed MSIX and installs with a double-click. The
+Linux port keeps the same one-command experience without requiring `sudo`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/AnuAnu22/Llama-Arch-Linux/main/install.sh | sh
+```
+
+`install.sh` downloads `llama-app-$ARCH.tar.gz` from the latest GitHub release,
+verifies its published SHA-256, installs the binary under
+`~/.local/lib/llama-app`, links `~/.local/bin/llama-app`, then runs the binary's
+`--integrate` command to register the `.desktop` entry, icon, and `llama://`
+scheme handler. It checks the GTK4/WebKitGTK runtime first and prints the exact
+`pacman` command when something is missing. `uninstall.sh` (or
+`install.sh --uninstall`) stops the app and removes the binary, launcher entry,
+icon, and autostart file; `--purge` also removes settings, logs, and models.
+The llama.cpp runtime installed by `llama.app` is deliberately left untouched,
+matching the Windows uninstaller's behaviour.
+
+Release archives are built by `.github/workflows/linux-release.yml` on Arch
+Linux for x86_64 and aarch64 and attached to the tag. The asset names
+(`llama-app-x86_64.tar.gz`, `llama-app-aarch64.tar.gz`) and the
+`releases/latest/download/...` path are a public contract with `install.sh`.
+`.github/workflows/linux-ci.yml` runs the same test/package path on every push
+and pull request.
+
+## Flyout presentation
+
+The flyout keeps the Windows 420 px width but adopts the macOS menu's finish:
+one continuous 12 px-radius surface (no inner card outline), 13/11 px type,
+quiet full-width row hovers, a 30 px rounded search field, overlay scrollbars
+instead of a reserved gutter, a bottom fade when more rows are below, and a
+footer with the status dot, version, runtime build, device chip, and API-key
+lock separated into left/right groups. `Adwaita Sans` is preferred, falling
+back to Inter/Cantarell/Noto Sans. On compositors without backdrop blur the
+surface is opaque so text never bleeds through a bright wallpaper.
+
+
 
 - Rust 1.92+ (workspace currently builds with the installed toolchain).
 - GTK4 development files (`gtk4` 4.24.x).

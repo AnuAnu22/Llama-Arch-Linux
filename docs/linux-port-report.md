@@ -171,7 +171,10 @@ These are *expected and planned*; the goal is functional + experiential parity, 
 3. **Tray SNI** support and icon theming across DEs.
 4. **Deep-link scheme** registration/handling on Linux desktop.
 5. **Keyring** availability/behavior.
-6. **Packaging** for Arch (AUR/PKGBUILD) and distribution.
+6. **Packaging** — resolved with a per-user `install.sh`/`uninstall.sh`
+   (checksum-verified GitHub release archives, `.desktop`/icon/scheme
+   integration, no `sudo`) and Arch CI/release workflows; an AUR PKGBUILD is
+   still a possible distribution add-on, not a blocker.
 7. **Memory/fit logic** is shared logic — must be ported exactly (it is pure/managed today, so port cost is contained).
 
 ---

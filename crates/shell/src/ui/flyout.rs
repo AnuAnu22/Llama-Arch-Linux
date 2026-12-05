@@ -9,7 +9,10 @@ use std::time::{Duration, Instant};
 use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
-use gtk4::{Align, Box, Button, DrawingArea, Image, Label, Orientation, ScrolledWindow, SearchEntry, Spinner, ApplicationWindow};
+use gtk4::{
+    Align, ApplicationWindow, Box, Button, DrawingArea, Image, Label, Orientation, ScrolledWindow,
+    SearchEntry, Spinner,
+};
 
 /// How long a freshly shown flyout must stay focused before a deactivation
 /// counts as "the user clicked away". Mirrors the Windows app's post-show
@@ -84,6 +87,7 @@ pub struct LlamaFlyout {
     pub footer: Box,
     pub status_dot: DrawingArea,
     pub version_label: Label,
+    pub runtime_label: Label,
     pub relaunch_button: Button,
     /// Footer device indicator: GPU card glyph when the probe found an
     /// accelerator, CPU chip when it ran without one, nothing when it never
@@ -225,9 +229,7 @@ impl LlamaFlyout {
                 let monitors = display.monitors();
                 let mut height = 0;
                 for index in 0..monitors.n_items() {
-                    if let Some(monitor) = monitors
-                        .item(index)
-                        .and_downcast::<gtk4::gdk::Monitor>()
+                    if let Some(monitor) = monitors.item(index).and_downcast::<gtk4::gdk::Monitor>()
                     {
                         height = height.max(monitor.geometry().height());
                     }
@@ -246,7 +248,8 @@ impl LlamaFlyout {
         models_scrolled.set_propagate_natural_height(true);
         models_scrolled.set_max_content_height(list_cap);
         models_scrolled.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
-        models_scrolled.set_overlay_scrolling(false);
+        models_scrolled.set_overlay_scrolling(true);
+        models_list.set_margin_bottom(8);
 
         let heading_row = Box::new(Orientation::Horizontal, 8);
         let models_heading = Label::new(Some("Models"));
@@ -261,6 +264,9 @@ impl LlamaFlyout {
             callback("");
         });
         heading_row.append(&models_heading);
+        let heading_spacer = Box::new(Orientation::Horizontal, 0);
+        heading_spacer.set_hexpand(true);
+        heading_row.append(&heading_spacer);
         heading_row.append(&server_link);
         heading_row.set_margin_top(0);
         heading_row.set_margin_bottom(4);
@@ -288,7 +294,10 @@ impl LlamaFlyout {
         let models_page = Box::new(Orientation::Vertical, 0);
         models_page.set_vexpand(true);
         models_page.append(&heading_row);
-        models_page.append(&models_scrolled);
+        let models_overlay = gtk4::Overlay::new();
+        models_overlay.set_child(Some(&models_scrolled));
+        models_overlay.add_overlay(&scroll_fade(&models_scrolled));
+        models_page.append(&models_overlay);
         models_page.append(&status_panel);
 
         // ---- Details page: replaces the models page while a row is open.
@@ -310,11 +319,14 @@ impl LlamaFlyout {
         details_scrolled.set_propagate_natural_height(true);
         details_scrolled.set_max_content_height(list_cap + 20);
         details_scrolled.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
-        details_scrolled.set_overlay_scrolling(false);
+        details_scrolled.set_overlay_scrolling(true);
         let details_host = Box::new(Orientation::Vertical, 6);
         details_host.set_vexpand(true);
         details_host.append(&details_header);
-        details_host.append(&details_scrolled);
+        let details_overlay = gtk4::Overlay::new();
+        details_overlay.set_child(Some(&details_scrolled));
+        details_overlay.add_overlay(&scroll_fade(&details_scrolled));
+        details_host.append(&details_overlay);
         details_host.set_visible(false);
         let back_page = models_page.clone();
         let back_details = details_host.clone();
@@ -400,6 +412,7 @@ impl LlamaFlyout {
         let hub_search = SearchEntry::new();
         hub_search.set_placeholder_text(Some("Search models ..."));
         hub_search.set_hexpand(true);
+        hub_search.add_css_class("llama-search");
 
         let hub_status_ring = Spinner::new();
         hub_status_ring.set_size_request(14, 14);
@@ -420,11 +433,14 @@ impl LlamaFlyout {
         hub_results_scrolled.set_max_content_height(190);
         hub_results_scrolled.set_propagate_natural_height(true);
         hub_results_scrolled.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
-        hub_results_scrolled.set_overlay_scrolling(false);
+        hub_results_scrolled.set_overlay_scrolling(true);
         let hub_results_list = Box::new(Orientation::Vertical, 4);
         hub_results_scrolled.set_child(Some(&hub_results_list));
+        let hub_results_overlay = gtk4::Overlay::new();
+        hub_results_overlay.set_child(Some(&hub_results_scrolled));
+        hub_results_overlay.add_overlay(&scroll_fade(&hub_results_scrolled));
         hub_results_panel.append(&hub_status_row);
-        hub_results_panel.append(&hub_results_scrolled);
+        hub_results_panel.append(&hub_results_overlay);
 
         let hub = Box::new(Orientation::Vertical, 6);
         let hub_search_row = Box::new(Orientation::Horizontal, 4);
@@ -475,10 +491,7 @@ impl LlamaFlyout {
                 if url.is_empty() {
                     return;
                 }
-                let _ = gio::AppInfo::launch_default_for_uri(
-                    &url,
-                    None::<&gio::AppLaunchContext>,
-                );
+                let _ = gio::AppInfo::launch_default_for_uri(&url, None::<&gio::AppLaunchContext>);
             });
         }
         update_banner.append(&update_icon);
@@ -488,10 +501,15 @@ impl LlamaFlyout {
         // ---- Footer.
         let status_dot = DrawingArea::new();
         status_dot.set_size_request(8, 8);
+        status_dot.set_halign(Align::Center);
+        status_dot.set_valign(Align::Center);
         status_dot.add_css_class("llama-dot");
 
-        let version_label = Label::new(Some("0.1.0 · llama.cpp b12765"));
-        version_label.add_css_class("llama-caption");
+        let version_label = Label::new(Some("0.1.0"));
+        version_label.add_css_class("llama-footer-version");
+
+        let runtime_label = Label::new(Some("llama.cpp b12765"));
+        runtime_label.add_css_class("llama-footer-runtime");
 
         let relaunch_button = Button::new();
         relaunch_button.set_icon_name("view-refresh-symbolic");
@@ -524,7 +542,10 @@ impl LlamaFlyout {
             let window_for_copy = window.clone();
             api_key_button.connect_clicked(move |_| {
                 let key = api_key_for_copy.settings.borrow().server_api_key.clone();
-                let copied = crate::ui::flyout::copy_to_clipboard(&window_for_copy.upcast_ref::<gtk4::Widget>(), &key);
+                let copied = crate::ui::flyout::copy_to_clipboard(
+                    &window_for_copy.upcast_ref::<gtk4::Widget>(),
+                    &key,
+                );
                 label_for_flash.set_text(if copied { "Copied!" } else { "" });
                 let label_for_flash = label_for_flash.clone();
                 glib::timeout_add_local_once(Duration::from_millis(1500), move || {
@@ -534,12 +555,17 @@ impl LlamaFlyout {
         }
 
         let footer = Box::new(Orientation::Horizontal, 6);
+        footer.add_css_class("llama-footer");
         footer.append(&status_dot);
         footer.append(&version_label);
+        footer.append(&runtime_label);
+        let footer_spacer = Box::new(Orientation::Horizontal, 0);
+        footer_spacer.set_hexpand(true);
+        footer.append(&footer_spacer);
         footer.append(&relaunch_button);
         footer.append(&device_indicator);
-        footer.append(&api_key_button);
         footer.append(&api_key_label);
+        footer.append(&api_key_button);
         footer.set_margin_top(8);
         footer.set_margin_bottom(10);
         footer.set_margin_start(16);
@@ -591,6 +617,7 @@ impl LlamaFlyout {
             footer,
             status_dot,
             version_label,
+            runtime_label,
             relaunch_button,
             device_indicator,
             api_key_button,
@@ -761,7 +788,8 @@ impl LlamaFlyout {
     /// Shows the in-app update strip (Windows `UpdateBanner`) with a link to
     /// the release page.
     pub fn show_update(&self, tag: &str, url: &str) {
-        self.update_label.set_text(&format!("Version {tag} is available"));
+        self.update_label
+            .set_text(&format!("Version {tag} is available"));
         *self.update_url.borrow_mut() = url.to_string();
         self.update_banner.set_visible(true);
     }
@@ -782,11 +810,9 @@ impl LlamaFlyout {
         // down (the Windows app shows it in exactly that state).
         self.relaunch_button
             .set_visible(matches!(status, "error" | "stopped"));
-        self.version_label.set_text(&format!(
-            "{} · llama.cpp {}",
-            env!("CARGO_PKG_VERSION"),
-            cpp_version.unwrap_or("unknown")
-        ));
+        self.version_label.set_text(env!("CARGO_PKG_VERSION"));
+        self.runtime_label
+            .set_text(&format!("llama.cpp {}", cpp_version.unwrap_or("unknown")));
     }
 
     /// Maps the `--list-devices` probe onto the footer's device indicator:
@@ -799,25 +825,27 @@ impl LlamaFlyout {
             .find(|device| device.kind != llama_backend::memory::DeviceKind::Cpu);
         if let Some(gpu) = gpu {
             self.device_indicator.set_visible(true);
-            self.device_indicator.set_icon_name(Some("video-card-symbolic"));
+            self.device_indicator
+                .set_icon_name(Some("computer-symbolic"));
             self.device_indicator
                 .remove_css_class("llama-device-indicator-cpu");
             self.device_indicator
                 .add_css_class("llama-device-indicator-gpu");
-            self.device_indicator
-                .set_tooltip_text(Some(&format!("GPU acceleration available: {} ({} free)",
-                    gpu.name,
-                    llama_backend::memory::format_bytes(gpu.free_bytes))));
+            self.device_indicator.set_tooltip_text(Some(&format!(
+                "GPU acceleration available: {} ({} free)",
+                gpu.name,
+                llama_backend::memory::format_bytes(gpu.free_bytes)
+            )));
         } else if !devices.is_empty() {
             self.device_indicator.set_visible(true);
-            self.device_indicator.set_icon_name(Some("cpu-symbolic"));
+            self.device_indicator
+                .set_icon_name(Some("computer-symbolic"));
             self.device_indicator
                 .remove_css_class("llama-device-indicator-gpu");
             self.device_indicator
                 .add_css_class("llama-device-indicator-cpu");
-            self.device_indicator.set_tooltip_text(Some(
-                "No accelerator detected — models run on the CPU",
-            ));
+            self.device_indicator
+                .set_tooltip_text(Some("No accelerator detected — models run on the CPU"));
         } else {
             self.device_indicator.set_visible(false);
         }
@@ -828,20 +856,21 @@ impl LlamaFlyout {
     /// otherwise, and click-to-copy with a "Copied!" flash.
     pub fn update_api_key(&self, settings: &crate::settings::Settings) {
         let listen = settings.listen_address.trim();
-        let required =
-            llama_common::server_auth::is_api_key_required(settings.require_server_api_key, Some(listen));
+        let required = llama_common::server_auth::is_api_key_required(
+            settings.require_server_api_key,
+            Some(listen),
+        );
         self.api_key_button.set_visible(true);
         self.api_key_button.set_icon_name(if required {
             "system-lock-screen-symbolic"
         } else {
             "changes-allow-symbolic"
         });
-        self.api_key_button
-            .set_tooltip_text(if required {
-                Some("Server API key required — click to copy to the clipboard")
-            } else {
-                Some("Server API key not required")
-            });
+        self.api_key_button.set_tooltip_text(if required {
+            Some("Server API key required — click to copy to the clipboard")
+        } else {
+            Some("Server API key not required")
+        });
     }
 
     /// The status line above the footer's version label.
@@ -895,12 +924,7 @@ impl LlamaFlyout {
 
     /// Renders one page of Hub results. `has_more` appends the "Show more"
     /// row, whose click fetches the next page at `results.len()`.
-    pub fn set_hub_results_page(
-        &self,
-        results: &[HubSearchResult],
-        query: &str,
-        has_more: bool,
-    ) {
+    pub fn set_hub_results_page(&self, results: &[HubSearchResult], query: &str, has_more: bool) {
         clear_box(&self.hub_results_list);
         for result in results {
             self.hub_results_list.append(&self.hub_row(result));
@@ -1132,11 +1156,11 @@ impl LlamaFlyout {
     fn logo_tile(slug: &str) -> Box {
         let tile = Box::new(Orientation::Vertical, 0);
         tile.add_css_class("llama-logo-tile");
-        tile.set_size_request(32, 32);
+        tile.set_size_request(30, 30);
         tile.set_valign(Align::Center);
         if let Some(pixbuf) = assets::brand_logo_pixbuf(slug, assets::dark_theme()) {
             let image = Image::from_pixbuf(Some(&pixbuf));
-            image.set_pixel_size(24);
+            image.set_pixel_size(20);
             image.set_halign(Align::Center);
             image.set_valign(Align::Center);
             tile.append(&image);
@@ -1317,8 +1341,8 @@ impl LlamaFlyout {
 
         // The author avatar on Windows; here the family mark the repo id
         // implies, falling back to the generic GGUF tile.
-        let slug = llama_common::model_brand_names::brand_from_name(Some(&result.id))
-            .unwrap_or("gguf");
+        let slug =
+            llama_common::model_brand_names::brand_from_name(Some(&result.id)).unwrap_or("gguf");
         row.append(&Self::logo_tile(slug));
 
         let texts = Box::new(Orientation::Vertical, 0);
@@ -1328,10 +1352,8 @@ impl LlamaFlyout {
         title.set_max_width_chars(26);
         title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         title.set_tooltip_text(Some(&result.id));
-        let meta = llama_huggingface::family::meta_text(
-            result,
-            llama_huggingface::family::now_unix(),
-        );
+        let meta =
+            llama_huggingface::family::meta_text(result, llama_huggingface::family::now_unix());
         let subtitle = Label::new(Some(&meta));
         subtitle.add_css_class("llama-hub-meta");
         subtitle.set_ellipsize(gtk4::pango::EllipsizeMode::End);
@@ -1448,7 +1470,10 @@ impl LlamaFlyout {
 
     fn installed_subtitle(model: &InstalledModel) -> String {
         if model.failed {
-            let code = model.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "unknown".into());
+            let code = model
+                .exit_code
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "unknown".into());
             return format!("failed · exit {code}");
         }
         let state = model
@@ -1670,12 +1695,13 @@ impl LlamaFlyout {
                 let row = Box::new(Orientation::Horizontal, 8);
                 row.add_css_class("llama-row");
                 let texts = Box::new(Orientation::Vertical, 0);
-                let title = Label::new(Some(&crate::ui::format::friendly_quant(Some(&build.quant))));
+                let title =
+                    Label::new(Some(&crate::ui::format::friendly_quant(Some(&build.quant))));
                 title.add_css_class("llama-body");
                 title.set_halign(Align::Start);
-                let verdict =
-                    self.state
-                        .fit_verdict(&size.params, &build.quant, build.size_bytes);
+                let verdict = self
+                    .state
+                    .fit_verdict(&size.params, &build.quant, build.size_bytes);
                 let badge = Label::new(Some(verdict.level.label()));
                 badge.add_css_class("llama-fit");
                 badge.add_css_class(verdict.level.css_class());
@@ -1742,6 +1768,56 @@ impl LlamaFlyout {
         }
         content
     }
+}
+
+/// A soft bottom fade over a scroller. It hides itself when the content fits
+/// or the list is scrolled to the end, so the last row is never dimmed. This is
+/// the macOS menu's "there is more below" affordance; without it the list ends
+/// in a hard, half-row clip.
+fn scroll_fade(scrolled: &ScrolledWindow) -> DrawingArea {
+    let fade = DrawingArea::new();
+    fade.set_height_request(26);
+    fade.set_halign(Align::Fill);
+    fade.set_valign(Align::End);
+    fade.set_can_target(false);
+    fade.set_draw_func(|_, cr, width, height| {
+        let gradient = gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, height as f64);
+        gradient.add_color_stop_rgba(0.0, 28.0 / 255.0, 28.0 / 255.0, 30.0 / 255.0, 0.0);
+        gradient.add_color_stop_rgba(1.0, 28.0 / 255.0, 28.0 / 255.0, 30.0 / 255.0, 0.97);
+        let _ = cr.set_source(&gradient);
+        cr.rectangle(0.0, 0.0, width as f64, height as f64);
+        let _ = cr.fill();
+    });
+
+    let adjustment = scrolled.vadjustment();
+    let update: Rc<dyn Fn()> = {
+        let fade = fade.clone();
+        let adjustment = adjustment.clone();
+        Rc::new(move || {
+            let remaining = adjustment.upper() - adjustment.page_size() - adjustment.value();
+            fade.set_visible(remaining > 2.0);
+        })
+    };
+    {
+        let update = update.clone();
+        adjustment.connect_changed(move |_| update());
+    }
+    {
+        let update = update.clone();
+        adjustment.connect_value_changed(move |_| update());
+    }
+    {
+        let update = update.clone();
+        scrolled.connect_map(move |_| update());
+    }
+    // The first allocation can land after `map`; re-check once the layout has
+    // settled so the fade appears on the very first frame.
+    {
+        let update = update.clone();
+        glib::idle_add_local_once(move || update());
+    }
+    update();
+    fade
 }
 
 /// Removes every child widget from a box container.

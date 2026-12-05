@@ -109,7 +109,7 @@ pub fn socket_path() -> PathBuf {
     let base = std::env::var_os("XDG_RUNTIME_DIR")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| paths::state_dir());
+        .unwrap_or_else(paths::state_dir);
     base.join("llama").join("open-with.sock")
 }
 
@@ -167,8 +167,7 @@ pub fn write(request: &HandoffRequest, pending: &Path) -> bool {
     }
 
     let temp = pending.with_extension("tmp");
-    let write_result = std::fs::write(&temp, payload)
-        .and_then(|_| std::fs::rename(&temp, pending));
+    let write_result = std::fs::write(&temp, payload).and_then(|_| std::fs::rename(&temp, pending));
     if write_result.is_err() {
         let _ = std::fs::remove_file(&temp);
         return false;
@@ -301,10 +300,7 @@ mod tests {
     use super::*;
 
     fn temp_pending(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!(
-            "llama-handoff-{}-{name}",
-            std::process::id()
-        ))
+        std::env::temp_dir().join(format!("llama-handoff-{}-{name}", std::process::id()))
     }
 
     #[test]

@@ -1,0 +1,99 @@
+name: Linux release
+
+# Tagging `vX.Y.Z` publishes the exact archives install.sh downloads:
+#   llama-app-x86_64.tar.gz  (+ .sha256)
+#   llama-app-aarch64.tar.gz (+ .sha256)
+#
+# `releases/latest/download/llama-app-$ARCH.tar.gz` is what install.sh
+# requests, so the asset names here are part of the public contract.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to publish (e.g. v0.1.0)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: Package (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          # GitHub's native arm64 runner; no qemu, so Rust compiles at full
+          # speed. The Arch container is multi-arch.
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install toolchain and GTK/WebKit headers
+        run: |
+          pacman -Syu --noconfirm --needed \
+            rust cargo git pkgconf \
+            gtk4 webkitgtk-6.0 libsoup3 glib2 openssl zstd \
+            binutils tar desktop-file-utils xdg-utils
+
+      - name: Cache cargo
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: arch-${{ matrix.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: arch-${{ matrix.arch }}-cargo-
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Package
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}" scripts/package-linux.sh
+          ./target/package/llama-app/llama-app --version
+
+      - name: Upload archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: llama-app-${{ matrix.arch }}
+          path: |
+            target/package/llama-app-${{ matrix.arch }}.tar.gz
+            target/package/llama-app-${{ matrix.arch }}.tar.gz.sha256
+          if-no-files-found: error
+
+  publish:
+    name: Publish release assets
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Attach archives to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -eu
+          ls -l dist
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "Llama $TAG" \
+              --notes "Llama for Linux $TAG — install with:
+
+          \`\`\`
+          curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/install.sh | sh
+          \`\`\`"
+          fi
+          gh release upload "$TAG" dist/* --clobber
