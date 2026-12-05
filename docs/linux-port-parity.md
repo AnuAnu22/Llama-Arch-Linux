@@ -82,17 +82,56 @@ first port.
 | --- | --- | --- |
 | GTK4 window hosting WebKitGTK 6.0 | `shell::window` | ✅ |
 | Load managed server chat URL | `shell::window` | ✅ |
-| Alt+Space global hotkey summon/dismiss | `shell::hotkey` (GlobalShortcuts portal) | ✅ |
+| Alt+Space global hotkey summon/dismiss | `shell::hotkey` (GlobalShortcuts portal) | ✅ (falls back when the chord is taken) |
 | Esc dismiss, hide-not-close, prewarm | `shell::overlay` (WebKit) | ✅ |
 | Refresh semantics / monitor pin | `shell::overlay` | ✅ |
 | WebView origin policy | `common::web_origin` | ✅ |
 | Chat round-trip through managed server | verified via `/v1/chat/completions` | ✅ |
+
+### Global shortcut negotiation
+
+The Windows app registers Alt+Space with `RegisterHotKey`. On Wayland that API
+does not exist, so the port asks `org.freedesktop.portal.GlobalShortcuts` to
+bind `toggle-overlay`. The portal is the only portable path: it works on KDE,
+GNOME 48+, and wlroots compositors, and the desktop owns the actual grab, which
+keeps sandboxed/Flatpak builds possible.
+
+Three details make the binding reliable in practice:
+
+- **Availability probe.** KDE's `isGlobalShortcutAvailable` counts the caller's
+  own registration as a conflict, so using it directly makes the app walk to
+  the next candidate on every launch. The port instead calls
+  `getGlobalShortcutsByKey` and ignores entries whose component id is our own
+  (`org.ggml.llama.linux`). Triggers are tried in order: `Alt+Space` (Windows
+  parity), `Ctrl+Alt+Space`, `Meta+Space`, `Ctrl+Shift+Space`. `LLAMA_HOTKEY`
+  overrides the whole list.
+- **Stale portal grants.** `BindShortcuts` only prompts for shortcut ids the
+  desktop has not seen; for a known id KDE restores the previously approved
+  chord and ignores `preferred_trigger`. If that restored chord is now held by
+  another component (KRunner owns `Alt+Space` on stock Plasma), the port moves
+  only its own action with
+  `org.kde.KGlobalAccel.setShortcut(..., NoAutoloading)` to the free trigger it
+  picked, then logs the result. No other component is touched.
+- **Timing.** The bind request can wait up to an hour for a user answer, so it
+  runs on a dedicated thread; the overlay and tray stay responsive while the
+  desktop's shortcut dialog is open.
+
+The granted chord is written to `kglobalshortcutsrc` (KDE) or the equivalent
+desktop store, so later launches are prompt-free. The log always prints the
+chord actually in effect:
+
+```text
+hotkey: portal granted Alt+Space
+hotkey: Alt+Space is reserved; rebound to CTRL+ALT+space
+hotkey: CTRL+ALT+space bound through the portal
+```
 
 ## 4. Tray, notifications, settings
 
 | Feature | Rust target | Status |
 | --- | --- | --- |
 | StatusNotifierItem tray icon/menu | `shell::tray` (ksni) | ✅ |
+| Anchored flyout above the panel | `shell::ui::layer_shell` | ✅ (GTK fallback when unavailable) |
 | Theme-aware icon | `shell::tray` | ✅ |
 | Freedesktop notifications + progress/cancel actions | `shell::app::notify` | ✅ |
 | Settings model + persistence | `shell::settings` | ✅ |
@@ -103,6 +142,27 @@ first port.
 | Secret storage via keyring | `common::secrets` | ✅ (AES-256-GCM per-user key; DPAPI equivalent) |
 | User-agent policy | `common::user_agent` | ✅ (every HTTP client, incl. the local server) |
 | Footer device indicator + API-key lock | `shell::ui::flyout` | ✅ (GPU/CPU chip + lock → clipboard copy) |
+
+### Flyout anchoring
+
+A plain Wayland toplevel cannot choose its own position, so the tray flyout
+would appear wherever the compositor decides. On compositors that implement
+`zwlr_layer_shell_v1` (Plasma, wlroots) the port pins the flyout to the
+bottom-right corner of the output, above any reserved panel area, matching the
+Windows tray popup; without layer-shell it falls back to a normal window
+rather than failing to start.
+
+`gtk4-layer-shell` interposes libwayland symbols, so it must be mapped before
+GTK opens the display. A late `dlopen` is too late. When the library is found,
+`main()` calls `layer_shell::preload_and_reexec()`, which re-executes the
+process once with `LD_PRELOAD` set, then removes the variable from the
+environment and marks the second run. Children (`llama serve`, the installer,
+`xdg-open`) therefore never inherit the preload.
+
+The loader checks `$LLAMA_GTK4_LAYER_SHELL`, `~/.local/lib`,
+`/usr/local/lib`, `/usr/lib`, then the bare soname on the linker path.
+`gtk_layer_is_supported()` is the final gate, so an installed library on a
+compositor without the protocol still degrades to the ordinary window.
 
 ## 5. Deep links, handoff, single instance
 
@@ -134,6 +194,8 @@ name is offered as “Open with Llama”.
 - GTK4 development files (`gtk4` 4.24.x).
 - WebKitGTK 6.0 development files: Arch package `webkitgtk-6.0`.
 - `libsoup-3.0`, `javascriptcoregtk-6.0` (pulled in by the above).
+- `gtk4-layer-shell` (optional; Arch package `gtk4-layer-shell`) for pinned
+  tray placement. Without it the flyout is a normal window.
 - `curl` and `zstd` for the first-run llama.cpp install (the installer falls
   back to downloading its own `unzstd` when `zstd` is absent).
 

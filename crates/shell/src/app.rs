@@ -749,6 +749,11 @@ fn spawn_ui_pump(pump: UiPump) {
     } = pump;
 
     glib::timeout_add_local(Duration::from_millis(100), move || {
+        // A `move` closure only captures the locals it references. The tray
+        // handle and the portal hotkey both stop their services when dropped,
+        // so they must be moved into the pump explicitly and kept alive as
+        // long as it runs.
+        let _keepalive = (&_tray, &_hotkey);
         while let Ok(event) = hotkey.try_recv() {
             match event {
                 HotkeyEvent::ToggleOverlay => {
