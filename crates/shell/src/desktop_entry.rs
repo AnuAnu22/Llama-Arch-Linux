@@ -22,10 +22,26 @@ pub fn entry_path() -> PathBuf {
     applications_dir().join(format!("{APP_ID}.desktop"))
 }
 
-/// `$XDG_DATA_HOME/icons/hicolor/256x256/apps/llama.png`.
-pub fn icon_path() -> PathBuf {
-    paths::data_home().join("icons/hicolor/256x256/apps/llama.png")
+/// `$XDG_DATA_HOME/icons/hicolor/<size>/apps/llama.png`.
+pub fn icon_path_for(size: u32) -> PathBuf {
+    paths::data_home().join(format!("icons/hicolor/{size}x{size}/apps/llama.png"))
 }
+
+/// The 256 px icon path (the one launchers request for the largest size).
+pub fn icon_path() -> PathBuf {
+    icon_path_for(256)
+}
+
+/// Every installed icon size and its embedded PNG. Launchers pick the size
+/// closest to what they draw, so shipping the ladder avoids a blurry upscale
+/// of one 256 px raster in the taskbar.
+const ICON_SIZES: &[(u32, &[u8])] = &[
+    (256, include_bytes!("../assets/app-icon.png")),
+    (128, include_bytes!("../assets/app-icon-128.png")),
+    (64, include_bytes!("../assets/app-icon-64.png")),
+    (48, include_bytes!("../assets/app-icon-48.png")),
+    (32, include_bytes!("../assets/app-icon-32.png")),
+];
 
 /// Quotes an executable path for a desktop-entry `Exec=` value when needed.
 fn exec_value(exec: &str) -> String {
@@ -75,10 +91,13 @@ pub fn install() -> std::io::Result<()> {
     std::fs::create_dir_all(&applications)?;
     std::fs::write(entry_path(), render(&exec.to_string_lossy()))?;
 
-    if let Some(parent) = icon_path().parent() {
-        std::fs::create_dir_all(parent)?;
+    for (size, bytes) in ICON_SIZES {
+        let path = icon_path_for(*size);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, bytes)?;
     }
-    std::fs::write(icon_path(), include_bytes!("../assets/app-icon.png"))?;
 
     // Refresh the launcher cache and claim the URI scheme. Both tools are part
     // of desktop-file-utils / xdg-utils, which every Arch desktop has; a
@@ -93,7 +112,27 @@ pub fn install() -> std::io::Result<()> {
             "x-scheme-handler/llama",
         ])
         .status();
+    refresh_icon_caches();
     Ok(())
+}
+
+/// Asks the desktop to notice a newly installed icon.
+///
+/// GTK and KDE both cache icon themes. Without this, a freshly installed
+/// launcher can keep showing a generic placeholder until the next login —
+/// which is exactly how a perfectly valid icon ends up looking "missing".
+fn refresh_icon_caches() {
+    let hicolor = paths::data_home().join("icons/hicolor");
+    if hicolor.is_dir() {
+        let _ = Command::new("gtk-update-icon-cache")
+            .args(["-f", "-t"])
+            .arg(&hicolor)
+            .status();
+    }
+    // KDE's service/icon cache. Present on Plasma; harmless elsewhere.
+    let _ = Command::new("kbuildsycoca6")
+        .arg("--noincremental")
+        .status();
 }
 
 /// Removes the launcher entry and icon.
@@ -103,7 +142,9 @@ pub fn install() -> std::io::Result<()> {
 /// [`crate::autostart::disable`]. Returns an error only when a path exists but
 /// cannot be removed; missing files are fine.
 pub fn remove() -> std::io::Result<()> {
-    for path in [entry_path(), icon_path()] {
+    let mut paths = vec![entry_path()];
+    paths.extend(ICON_SIZES.iter().map(|(size, _)| icon_path_for(*size)));
+    for path in paths {
         match std::fs::remove_file(&path) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -113,6 +154,7 @@ pub fn remove() -> std::io::Result<()> {
     let _ = Command::new("update-desktop-database")
         .arg(applications_dir())
         .status();
+    refresh_icon_caches();
     Ok(())
 }
 
@@ -146,6 +188,22 @@ mod tests {
             entry_path().file_name().and_then(|name| name.to_str()),
             Some("org.ggml.llama.linux.desktop")
         );
+    }
+
+    #[test]
+    fn every_icon_size_is_a_real_png() {
+        for (size, bytes) in ICON_SIZES {
+            assert!(bytes.len() > 200, "icon {size} is suspiciously small");
+            assert_eq!(
+                &bytes[..8],
+                b"\x89PNG\r\n\x1a\n",
+                "icon {size} is not a PNG"
+            );
+            assert_eq!(
+                icon_path_for(*size),
+                paths::data_home().join(format!("icons/hicolor/{size}x{size}/apps/llama.png"))
+            );
+        }
     }
 
     #[test]

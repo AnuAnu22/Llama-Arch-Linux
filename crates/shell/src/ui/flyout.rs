@@ -68,6 +68,9 @@ pub struct LlamaFlyout {
     pub models_page: Box,
     pub models_scrolled: ScrolledWindow,
     pub models_list: Box,
+    /// The one-line machine summary under the "Models" heading: total RAM and
+    /// the accelerator (or "CPU only") the fit badges are based on.
+    pub hardware_label: Label,
     pub empty_label: Label,
     pub browse_status: Box,
     pub browse_status_ring: Spinner,
@@ -80,6 +83,10 @@ pub struct LlamaFlyout {
     pub hub_status_text: Label,
     pub hub_status_ring: Spinner,
     pub hub_close_button: Button,
+    /// "Downloads to <dir>" plus the link that opens the settings window, so
+    /// the destination is visible before the first download rather than only
+    /// buried in a dialog.
+    pub cache_hint: Label,
     /// The soft-amber "update available" banner above the models card.
     pub update_banner: Box,
     pub update_label: Label,
@@ -122,6 +129,8 @@ pub struct LlamaFlyout {
     pub delete_handler: DeleteHandler,
     pub options_handler: OptionsHandler,
     pub hub_query_handler: HubQueryHandler,
+    /// Opens a Hub search result: fetches its GGUF files and lists the quants.
+    pub hub_repo_handler: DetailsHandler,
     pub escape_handler: EscapeHandler,
 }
 
@@ -142,6 +151,7 @@ impl LlamaFlyout {
         delete_handler: DeleteHandler,
         options_handler: OptionsHandler,
         hub_query_handler: HubQueryHandler,
+        hub_repo_handler: DetailsHandler,
         escape_handler: EscapeHandler,
     ) -> Self {
         let window = ApplicationWindow::builder().application(app).build();
@@ -291,9 +301,17 @@ impl LlamaFlyout {
         empty_label.set_vexpand(true);
         models_list.append(&empty_label);
 
+        let hardware_label = Label::new(Some("Detecting this machine's memory…"));
+        hardware_label.add_css_class("llama-hardware");
+        hardware_label.set_halign(Align::Start);
+        hardware_label.set_xalign(0.0);
+        hardware_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        hardware_label.set_margin_bottom(6);
+
         let models_page = Box::new(Orientation::Vertical, 0);
         models_page.set_vexpand(true);
         models_page.append(&heading_row);
+        models_page.append(&hardware_label);
         let models_overlay = gtk4::Overlay::new();
         models_overlay.set_child(Some(&models_scrolled));
         models_overlay.add_overlay(&scroll_fade(&models_scrolled));
@@ -457,7 +475,27 @@ impl LlamaFlyout {
         }
         hub_search_row.append(&hf_tile);
         hub_search_row.append(&hub_search);
+
+        let cache_hint = Label::new(None);
+        cache_hint.add_css_class("llama-cache-hint");
+        cache_hint.set_halign(Align::Start);
+        cache_hint.set_hexpand(true);
+        cache_hint.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
+        let cache_change = Button::with_label("Change");
+        cache_change.add_css_class("llama-link");
+        cache_change.set_tooltip_text(Some("Choose where model files are downloaded"));
+        let cache_command = settings_handler.clone();
+        cache_change.connect_clicked(move |_| {
+            let callback: &dyn Fn(&FlyoutCommand) = &*cache_command;
+            callback(&FlyoutCommand::OpenSettings);
+        });
+        let cache_row = Box::new(Orientation::Horizontal, 6);
+        cache_row.set_margin_start(36);
+        cache_row.append(&cache_hint);
+        cache_row.append(&cache_change);
+
         hub.append(&hub_search_row);
+        hub.append(&cache_row);
         hub.append(&hub_results_panel);
         hub.set_margin_top(0);
         hub.set_margin_bottom(12);
@@ -599,6 +637,7 @@ impl LlamaFlyout {
             models_page,
             models_scrolled,
             models_list,
+            hardware_label,
             empty_label,
             browse_status: status_panel,
             browse_status_ring,
@@ -611,6 +650,7 @@ impl LlamaFlyout {
             hub_status_text,
             hub_status_ring,
             hub_close_button,
+            cache_hint,
             update_banner,
             update_label,
             update_url,
@@ -643,6 +683,7 @@ impl LlamaFlyout {
             delete_handler,
             options_handler,
             hub_query_handler,
+            hub_repo_handler,
             escape_handler,
         };
 
@@ -948,6 +989,188 @@ impl LlamaFlyout {
         self.models_scrolled.vadjustment().set_value(0.0);
     }
 
+    /// Points the download-destination hint at `directory`, so the flyout
+    /// states where downloads land before the first one starts.
+    pub fn set_cache_hint(&self, directory: &str) {
+        self.cache_hint
+            .set_text(&format!("Downloads to {directory}"));
+        self.cache_hint.set_tooltip_text(Some(directory));
+    }
+
+    /// Renders the quantization page for one Hub repository inside the hub
+    /// panel: a back row, then one row per GGUF build with a live fit badge
+    /// and an explicit Download button. `status` is the line shown above the
+    /// list (the count, or the reason the list is empty).
+    pub fn set_hub_repo_page(
+        &self,
+        repo: &str,
+        builds: &[llama_huggingface::Repository],
+        status: &str,
+    ) {
+        self.hub_status_ring.stop();
+        self.hub_status_ring.set_visible(false);
+        self.hub_status_text.set_text(status);
+        self.hub_results.set_visible(true);
+        clear_box(&self.hub_results_list);
+
+        // Header: back to the last search results (when there were any) and
+        // the repository's display name.
+        let header = Box::new(Orientation::Horizontal, 6);
+        let query = self.state.hub.borrow().query.clone();
+        if !query.is_empty() {
+            let back = Button::with_label("Back");
+            back.add_css_class("llama-link");
+            back.set_tooltip_text(Some(&format!("Back to results for “{query}”")));
+            let handler = self.hub_query_handler.clone();
+            back.connect_clicked(move |_| {
+                let callback: &dyn Fn(&str, usize) = &*handler;
+                callback(&query, 0);
+            });
+            header.append(&back);
+        }
+        let title = Label::new(Some(llama_huggingface::family::display_name(repo)));
+        title.add_css_class("llama-row-title");
+        title.set_max_width_chars(30);
+        title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        title.set_tooltip_text(Some(repo));
+        header.append(&title);
+        header.set_halign(Align::Start);
+        self.hub_results_list.append(&header);
+
+        // Download preflight feedback (disk space, then memory fit), shared by
+        // every row's Download button.
+        let preflight = Label::new(None);
+        preflight.add_css_class("llama-caption");
+        preflight.add_css_class("llama-preflight");
+        preflight.set_wrap(true);
+        preflight.set_halign(Align::Start);
+        preflight.set_visible(false);
+        self.hub_results_list.append(&preflight);
+
+        if builds.is_empty() {
+            let empty = Label::new(Some(
+                "This repository has no labeled GGUF files to download.",
+            ));
+            empty.add_css_class("llama-caption");
+            empty.set_halign(Align::Start);
+            self.hub_results_list.append(&empty);
+        }
+        for build in builds {
+            self.hub_results_list
+                .append(&self.hub_repo_row(repo, build, &preflight));
+        }
+        self.hub_results_list.set_visible(true);
+        self.models_scrolled.vadjustment().set_value(0.0);
+    }
+
+    /// One quantization row on a repository page: friendly quant name, the
+    /// live fit badge, the download size with the estimated memory need, and
+    /// the explicit Download button (or the added checkmark).
+    fn hub_repo_row(
+        &self,
+        repo: &str,
+        build: &llama_huggingface::Repository,
+        preflight: &Label,
+    ) -> Box {
+        let row = Box::new(Orientation::Horizontal, 8);
+        row.add_css_class("llama-row");
+        row.set_margin_top(2);
+        row.set_margin_bottom(2);
+
+        let slug = llama_common::model_brand_names::brand_from_name(Some(repo)).unwrap_or("gguf");
+        row.append(&Self::logo_tile(slug));
+
+        let texts = Box::new(Orientation::Vertical, 0);
+        texts.set_hexpand(true);
+        let title = Label::new(Some(&crate::ui::format::friendly_quant(Some(&build.quant))));
+        title.add_css_class("llama-row-title");
+        title.set_halign(Align::Start);
+        // The repo id carries the parameter count (e.g. "…-35B-A3B-…"), which
+        // the estimator parses — including the MoE active count — for the
+        // fit verdict.
+        let verdict =
+            self.state
+                .fit_verdict(repo, &build.quant, build.size_bytes, build.engram_bytes);
+        let badge = Label::new(Some(verdict.level.label()));
+        badge.add_css_class("llama-fit");
+        badge.add_css_class(verdict.level.css_class());
+        badge.set_tooltip_text(Some(&verdict.note));
+        let title_row = Box::new(Orientation::Horizontal, 6);
+        title_row.append(&title);
+        title_row.append(&badge);
+        title_row.set_halign(Align::Start);
+        let subtitle = Label::new(Some(&format!(
+            "{} · {} · needs ≈ {}",
+            build.quant,
+            build.size,
+            llama_backend::memory::format_bytes(verdict.required_bytes)
+        )));
+        subtitle.add_css_class("llama-caption");
+        subtitle.set_halign(Align::Start);
+        subtitle.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        subtitle.set_tooltip_text(Some(&verdict.note));
+        texts.append(&title_row);
+        texts.append(&subtitle);
+
+        let spacer = Box::new(Orientation::Horizontal, 0);
+        spacer.set_hexpand(true);
+
+        // Already added (installed or downloading): a static checkmark, the
+        // Windows row's post-Get state.
+        if self.state.is_build_added(&build.server_model_id) {
+            let check = Image::from_icon_name("object-select-symbolic");
+            check.set_tooltip_text(Some("Added"));
+            check.set_valign(Align::Center);
+            row.append(&texts);
+            row.append(&spacer);
+            row.append(&check);
+            return row;
+        }
+
+        let download = Button::with_label("Download");
+        let download_handler = self.download_handler.clone();
+        let model_id = build.server_model_id.clone();
+        let state = self.state.clone();
+        let size_bytes = build.size_bytes;
+        let engram_bytes = build.engram_bytes;
+        let params = repo.to_string();
+        let quant = build.quant.clone();
+        let preflight = preflight.clone();
+        download.connect_clicked(move |_| {
+            // Block a multi-GB download the cache drive cannot hold or the
+            // machine cannot run. An unknown size/probe fails open.
+            let cache = state.settings.borrow().cache_directory.clone();
+            let (enough, free) =
+                llama_common::disk_space::has_enough_space(Some(&cache), size_bytes);
+            if !enough {
+                preflight.set_text(&format!(
+                    "Not enough disk space: this build needs ≈ {}, but only {} is free.",
+                    llama_backend::memory::format_bytes(size_bytes),
+                    llama_backend::memory::format_bytes(free)
+                ));
+                preflight.set_visible(true);
+                return;
+            }
+            let verdict = state.fit_verdict(&params, &quant, size_bytes, engram_bytes);
+            if verdict.level == llama_backend::fit::HardwareFitLevel::NoWay {
+                preflight.set_text(&format!(
+                    "This build won't fit in this machine's memory — {}",
+                    verdict.note
+                ));
+                preflight.set_visible(true);
+                return;
+            }
+            preflight.set_visible(false);
+            let callback: &dyn Fn(&str) = &*download_handler;
+            callback(&model_id);
+        });
+
+        row.append(&texts);
+        row.append(&spacer);
+        row.append(&download);
+        row
+    }
+
     fn hub_load_more_row(&self, query: &str, skip: usize) -> Box {
         let row = Box::new(Orientation::Horizontal, 8);
         row.add_css_class("llama-row");
@@ -1001,13 +1224,17 @@ impl LlamaFlyout {
             self.models_list.append(&self.empty_label);
             return;
         }
+        // The server also lists an in-flight download as an installed model.
+        // Its installed row would show the server snapshot (always 0%) and
+        // hide the live row driving the real percentage, so skip it while the
+        // download is tracked.
         for model in &installed {
+            if active.iter().any(|(model_id, _, _)| model_id == &model.id) {
+                continue;
+            }
             self.models_list.append(&self.installed_row(model));
         }
         for (model_id, subtitle, paused) in &active {
-            if installed.iter().any(|model| model.id == *model_id) {
-                continue;
-            }
             self.models_list
                 .append(&self.download_row(model_id, subtitle, *paused));
         }
@@ -1029,7 +1256,7 @@ impl LlamaFlyout {
                 any_build = true;
                 if self
                     .state
-                    .fit_verdict(&size.params, &build.quant, build.size_bytes)
+                    .fit_verdict(&size.params, &build.quant, build.size_bytes, 0)
                     .level
                     != llama_backend::fit::HardwareFitLevel::NoWay
                 {
@@ -1339,12 +1566,6 @@ impl LlamaFlyout {
         row.set_margin_top(2);
         row.set_margin_bottom(2);
 
-        // The author avatar on Windows; here the family mark the repo id
-        // implies, falling back to the generic GGUF tile.
-        let slug =
-            llama_common::model_brand_names::brand_from_name(Some(&result.id)).unwrap_or("gguf");
-        row.append(&Self::logo_tile(slug));
-
         let texts = Box::new(Orientation::Vertical, 0);
         texts.set_hexpand(true);
         let title = Label::new(Some(llama_huggingface::family::display_name(&result.id)));
@@ -1361,35 +1582,37 @@ impl LlamaFlyout {
         texts.append(&title);
         texts.append(&subtitle);
 
-        let spacer = Box::new(Orientation::Horizontal, 0);
-        spacer.set_hexpand(true);
+        // The Windows row's "Get" started a download straight from the search
+        // results; here the row opens the repo's quantization page instead,
+        // where each build gets a size, a fit verdict, and its own Download.
+        let slug =
+            llama_common::model_brand_names::brand_from_name(Some(&result.id)).unwrap_or("gguf");
+        let body = self.row_body(slug, &texts);
+        body.set_tooltip_text(Some("View quantizations"));
+        let handler = self.hub_repo_handler.clone();
+        let repo = result.id.clone();
+        body.connect_clicked(move |_| {
+            let callback: &dyn Fn(&str) = &*handler;
+            callback(&repo);
+        });
+        row.append(&body);
 
-        // The Windows row becomes a static checkmark once the download was
-        // started (the live progress lives on the installed list above).
-        if self.state.is_installed_repo(&result.id) || self.state.has_download_repo(&result.id) {
+        // Added (installed or downloading): a static checkmark, the Windows
+        // row's post-Get state; otherwise a chevron pointing at the page.
+        let tail = if self.state.is_installed_repo(&result.id)
+            || self.state.has_download_repo(&result.id)
+        {
             let check = Image::from_icon_name("object-select-symbolic");
             check.set_tooltip_text(Some("Added"));
-            check.set_valign(Align::Center);
-            row.append(&texts);
-            row.append(&spacer);
-            row.append(&check);
-            return row;
-        }
-
-        let get = Button::with_label("Get");
-        let download_handler = self.download_handler.clone();
-        let model_id = result.id.clone();
-        let button = get.clone();
-        get.connect_clicked(move |_| {
-            let callback: &dyn Fn(&str) = &*download_handler;
-            callback(&model_id);
-            button.set_label("Added");
-            button.set_sensitive(false);
-        });
-
-        row.append(&texts);
-        row.append(&spacer);
-        row.append(&get);
+            check
+        } else {
+            let chevron = Image::from_icon_name("go-next-symbolic");
+            chevron.add_css_class("llama-chevron");
+            chevron.set_tooltip_text(Some("View quantizations"));
+            chevron
+        };
+        tail.set_valign(Align::Center);
+        row.append(&tail);
         row
     }
 
@@ -1417,6 +1640,10 @@ impl LlamaFlyout {
             subtitle_label.set_text("Starting download…");
         }
         texts.append(&title);
+        // The progress label is shared with the download entry so events can
+        // update it in place; a rebuild may still find it parented to the row
+        // being replaced, and GTK refuses to append a parented widget.
+        subtitle_label.unparent();
         texts.append(&subtitle_label);
 
         let spacer = Box::new(Orientation::Horizontal, 0);
@@ -1699,9 +1926,9 @@ impl LlamaFlyout {
                     Label::new(Some(&crate::ui::format::friendly_quant(Some(&build.quant))));
                 title.add_css_class("llama-body");
                 title.set_halign(Align::Start);
-                let verdict = self
-                    .state
-                    .fit_verdict(&size.params, &build.quant, build.size_bytes);
+                let verdict =
+                    self.state
+                        .fit_verdict(&size.params, &build.quant, build.size_bytes, 0);
                 let badge = Label::new(Some(verdict.level.label()));
                 badge.add_css_class("llama-fit");
                 badge.add_css_class(verdict.level.css_class());
@@ -1747,7 +1974,7 @@ impl LlamaFlyout {
                         preflight.set_visible(true);
                         return;
                     }
-                    let verdict = state.fit_verdict(&params, &quant, size_bytes);
+                    let verdict = state.fit_verdict(&params, &quant, size_bytes, 0);
                     if verdict.level == llama_backend::fit::HardwareFitLevel::NoWay {
                         preflight.set_text(&format!(
                             "This build won't fit in this machine's memory — {}",

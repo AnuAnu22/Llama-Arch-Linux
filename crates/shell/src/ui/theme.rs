@@ -225,6 +225,11 @@ window.llama-flyout {
   border-radius: 8px;
 }
 
+.llama-fit-best {
+  color: #05130a;
+  background-color: #56D364;
+}
+
 .llama-fit-yes {
   color: #0d1b0d;
   background-color: @llama-success;
@@ -238,6 +243,32 @@ window.llama-flyout {
 .llama-fit-no {
   color: #ffffff;
   background-color: @llama-danger;
+}
+
+/* The download-destination hint under the hub search field. */
+.llama-cache-hint {
+  font-size: 11px;
+  color: @llama-fg-tertiary;
+}
+
+/* Inline text-link buttons (the cache Change link, repo-page Back). */
+.llama-link {
+  font-size: 11px;
+  color: @llama-link;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0 2px;
+}
+
+.llama-link:hover {
+  text-decoration: underline;
+}
+
+/* The machine-memory line above the installed list. */
+.llama-hardware {
+  font-size: 11px;
+  color: @llama-fg-tertiary;
 }
 
 .llama-device-indicator-gpu {

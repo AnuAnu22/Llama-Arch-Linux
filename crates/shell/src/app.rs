@@ -59,6 +59,14 @@ enum StartupEvent {
         skip: usize,
         result: Result<Vec<HubSearchResult>, llama_huggingface::HubError>,
     },
+    /// One Hub repo's quantizations; `generation` discards stale responses.
+    /// The worker groups the repo's GGUF files into builds and sizes each
+    /// build's engram table, so the pump only has to show the page.
+    HubRepo {
+        generation: u64,
+        repo: String,
+        result: Result<Vec<llama_huggingface::Repository>, llama_huggingface::HubError>,
+    },
     /// A newer app release exists on GitHub; the tag and release page are
     /// surfaced in the flyout banner and a desktop notification.
     Update { tag: String, url: String },
@@ -176,9 +184,11 @@ pub fn run() -> glib::ExitCode {
                     spawn_health_probe(sender.clone(), config);
                 }
                 // The footer's API-key lock tracks the (possibly freshly
-                // minted) key the server now runs with.
+                // minted) key the server now runs with, and the download
+                // destination hint follows the saved cache directory.
                 if let Some(flylet) = flylet_weak.upgrade().and_then(|weak| weak.borrow().clone()) {
                     flylet.update_api_key(&state.settings.borrow().clone());
+                    flylet.set_cache_hint(&state.settings.borrow().cache_directory);
                 }
                 Ok(())
             });
@@ -200,7 +210,9 @@ pub fn run() -> glib::ExitCode {
                 let Some(flyout) = upgrade(&weak) else { return };
                 match command {
                     FlyoutCommand::OpenSettings => {
-                        let _ = &flyout;
+                        // Hide first so the settings dialog isn't drawn behind
+                        // the layer-shell flyout, whatever path opened it.
+                        flyout.hide();
                         settings_window.present();
                     }
                     FlyoutCommand::Quit => {
@@ -375,6 +387,41 @@ pub fn run() -> glib::ExitCode {
             })
         };
 
+        // Opening a Hub search result: fetch the repo's GGUF files on a worker;
+        // the pump groups them into quantizations for the flyout's repo page.
+        let hub_repo = {
+            let weak = Rc::downgrade(&slot);
+            let sender = sender.clone();
+            let token = settings_for_activate.hugging_face_token.clone();
+            let generation = hub_generation.clone();
+            Rc::new(move |repo: &str| {
+                let current = generation.get() + 1;
+                generation.set(current);
+                if let Some(flyout) = upgrade(&weak) {
+                    flyout.set_hub_searching(true, &format!("Loading quantizations for “{repo}”…"));
+                }
+                let repo = repo.to_string();
+                let token = (!token.trim().is_empty()).then_some(token.clone());
+                let sender = sender.clone();
+                std::thread::spawn(move || {
+                    let client = llama_huggingface::HubClient::new(llama_catalog::HUB_URL, token);
+                    let result = client.list_repo_file_sizes(&repo).map(|files| {
+                        let mut builds = llama_huggingface::quant::builds_for(&repo, &files);
+                        // The engram table lives on disk, not in RAM/VRAM, so
+                        // the fit math needs its exact size before the page is
+                        // shown. A failed probe simply leaves zero.
+                        client.probe_engram_tables(&mut builds, &files);
+                        builds
+                    });
+                    let _ = sender.send(StartupEvent::HubRepo {
+                        generation: current,
+                        repo,
+                        result,
+                    });
+                });
+            })
+        };
+
         let flyout = Rc::new(LlamaFlyout::new(
             app,
             state.clone(),
@@ -391,10 +438,12 @@ pub fn run() -> glib::ExitCode {
             delete,
             options,
             hub_query,
+            hub_repo,
             escape,
         ));
         *slot.borrow_mut() = Some(flyout.clone());
         flyout.connect_hub_search();
+        flyout.set_cache_hint(&state.settings.borrow().cache_directory);
         flyout.present();
         flyout.update_status("starting", None);
         flyout.set_empty_text("Checking llama.cpp…");
@@ -444,6 +493,7 @@ pub fn run() -> glib::ExitCode {
         spawn_ui_pump(UiPump {
             receiver,
             sender,
+            flyout_slot: slot,
             flyout,
             state,
             cpp_version,
@@ -528,11 +578,16 @@ fn apply_settings(
     settings: &Settings,
 ) -> Result<bool, String> {
     let root = settings_root();
-    // A freshly enabled API-key requirement mints (and persists) a key so the
-    // running server can be handed it and the user can copy it from the footer.
+    // A freshly enabled API-key requirement mints a key so the running server
+    // can be handed it and the user can copy it from the footer. Everything is
+    // persisted after minting, so a cache-directory change survives a restart.
     let mut effective = settings.clone();
-    if ensure_server_api_key(&mut effective) {
-        let _ = effective.save(&root);
+    ensure_server_api_key(&mut effective);
+    if !effective.save(&root) {
+        return Err(format!(
+            "could not save settings to {}",
+            Settings::path_for(&root).display()
+        ));
     }
 
     let was_running = state.server.borrow().is_healthy();
@@ -683,6 +738,11 @@ fn spawn_provisioning(sender: Sender<StartupEvent>, settings: &Settings) {
 struct UiPump {
     receiver: Receiver<StartupEvent>,
     sender: Sender<StartupEvent>,
+    /// Keeps the flyout's handler slot alive: every flyout callback reaches
+    /// the flyout through a Weak into this slot, so dropping it would silence
+    /// downloads, settings, chat, and friends. No cycle: the flyout's own
+    /// closures hold only Weak refs back into it.
+    flyout_slot: Rc<RefCell<Option<Rc<LlamaFlyout>>>>,
     flyout: Rc<LlamaFlyout>,
     state: Arc<FlyoutState>,
     cpp_version: Rc<RefCell<Option<String>>>,
@@ -712,6 +772,7 @@ fn spawn_ui_pump(pump: UiPump) {
     let UiPump {
         receiver,
         sender,
+        flyout_slot,
         flyout,
         state,
         cpp_version,
@@ -732,10 +793,11 @@ fn spawn_ui_pump(pump: UiPump) {
 
     glib::timeout_add_local(Duration::from_millis(100), move || {
         // A `move` closure only captures the locals it references. The tray
-        // handle and the portal hotkey both stop their services when dropped,
+        // handle, the portal hotkey, and the flyout's handler slot all stop
+        // being useful when dropped (the slot silences every flyout callback),
         // so they must be moved into the pump explicitly and kept alive as
         // long as it runs.
-        let _keepalive = (&_tray, &_hotkey);
+        let _keepalive = (&_tray, &_hotkey, &flyout_slot);
         while let Ok(event) = hotkey.try_recv() {
             match event {
                 HotkeyEvent::ToggleOverlay => {
@@ -831,12 +893,13 @@ fn spawn_ui_pump(pump: UiPump) {
                         .then(|| state.settings.borrow().hugging_face_token.clone());
                     let vram = {
                         let devices = state.devices.borrow();
-                        llama_backend::memory::sum_free_vram(&devices)
+                        llama_backend::memory::sum_total_vram(&devices)
                     };
-                    let ram = llama_backend::fit::MemoryFit::ram_budget(
-                        state.system_memory.borrow().map(|(_, available)| available),
-                    )
-                    .unwrap_or(0);
+                    let ram = state
+                        .system_memory
+                        .borrow()
+                        .map(|(total, _)| total)
+                        .unwrap_or(0);
                     let sender_ref = sender.clone();
                     let repo_ref = repo.clone();
                     let quant_ref = quant.clone();
@@ -853,7 +916,14 @@ fn spawn_ui_pump(pump: UiPump) {
                             )));
                             return;
                         };
-                        let builds = llama_huggingface::quant::builds_for(&repo_ref, &files);
+                        let mut builds = llama_huggingface::quant::builds_for(&repo_ref, &files);
+                        // The engram/PLE table is mapped from disk, never loaded
+                        // into RAM/VRAM, so size it before the fit check — the
+                        // same deduction the flyout's badges make. An explicit
+                        // quant request skips the ranking, so it skips probing.
+                        if quant_ref.is_none() {
+                            client.probe_engram_tables(&mut builds, &files);
+                        }
                         let Some(build) = llama_huggingface::quant::select_quant(
                             &builds,
                             vram_ref + ram_ref,
@@ -1095,6 +1165,32 @@ fn spawn_ui_pump(pump: UiPump) {
                             hub.no_results = false;
                             drop(hub);
                             flyout.set_hub_error(&failure.text());
+                        }
+                    }
+                }
+                StartupEvent::HubRepo {
+                    generation,
+                    repo,
+                    result,
+                } => {
+                    if generation != hub_generation.get() {
+                        continue;
+                    }
+                    match result {
+                        Ok(builds) => {
+                            let status = if builds.is_empty() {
+                                format!("No downloadable GGUF builds in {repo}")
+                            } else {
+                                format!(
+                                    "{} quantizations for {}",
+                                    builds.len(),
+                                    llama_huggingface::family::display_name(&repo)
+                                )
+                            };
+                            flyout.set_hub_repo_page(&repo, &builds, &status);
+                        }
+                        Err(error) => {
+                            flyout.set_hub_error(&format!("{error}"));
                         }
                     }
                 }

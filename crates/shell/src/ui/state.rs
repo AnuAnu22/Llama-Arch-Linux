@@ -81,7 +81,12 @@ pub enum InstalledState {
 impl InstalledState {
     pub fn label(&self) -> String {
         match self {
-            Self::Downloading { fraction } => format!("{}%", (fraction * 100.0).round() as i64),
+            Self::Downloading { fraction } if *fraction > 0.0 => {
+                format!("{}%", (fraction * 100.0).round() as i64)
+            }
+            // The server's model snapshot reports the state but not a live
+            // fraction; never print a fake "0%".
+            Self::Downloading { .. } => "Downloading…".to_string(),
             Self::Paused => "Paused".to_string(),
             Self::Loading => "Loading".to_string(),
             Self::Loaded => "Running".to_string(),
@@ -241,16 +246,29 @@ impl FlyoutState {
     }
 
     /// The green/yellow/red "will this fit?" verdict for a catalog build.
-    pub fn fit_verdict(&self, params: &str, quant: &str, size_bytes: u64) -> HardwareFitVerdict {
+    ///
+    /// `ssd_table_bytes` is the part of `size_bytes` an engram/PLE model keeps
+    /// on disk (zero for ordinary models); the verdict deducts it before
+    /// comparing the footprint to the machine's memory.
+    pub fn fit_verdict(
+        &self,
+        params: &str,
+        quant: &str,
+        size_bytes: u64,
+        ssd_table_bytes: u64,
+    ) -> HardwareFitVerdict {
         let estimate = memory::ModelMemoryEstimator::estimate(
             Some(params),
             Some(quant),
             size_bytes,
             memory::DEFAULT_CONTEXT_SIZE,
-        );
+        )
+        .with_ssd_table_bytes(ssd_table_bytes.min(size_bytes));
         let devices = self.devices.borrow();
-        let available = self.system_memory.borrow().map(|(_, available)| available);
-        HardwareFitHeuristic::verdict(estimate, &devices, available)
+        // Judge against installed memory: another app (or the app's own
+        // server) holding gigabytes must not flip every badge to "won't fit".
+        let total = self.system_memory.borrow().map(|(total, _)| total);
+        HardwareFitHeuristic::verdict(estimate, &devices, total)
     }
 
     /// Reloads the installed list from the running server's `/models`.
@@ -440,6 +458,17 @@ impl FlyoutState {
             .borrow()
             .keys()
             .any(|model_id| model_id.split(':').next() == Some(repo_id))
+    }
+
+    /// Whether this exact build (`repo:quant`) is installed or downloading —
+    /// the repository-level checks above stay true for sibling quants, but
+    /// the quantization page tracks each build individually.
+    pub fn is_build_added(&self, server_model_id: &str) -> bool {
+        self.installed
+            .borrow()
+            .iter()
+            .any(|model| model.id == server_model_id)
+            || self.downloads.borrow().contains_key(server_model_id)
     }
 
     pub fn fail_download(&self, model_id: &str, message: String) {
