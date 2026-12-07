@@ -6,6 +6,17 @@ name: Linux release
 #
 # `releases/latest/download/llama-app-$ARCH.tar.gz` is what install.sh
 # requests, so the asset names here are part of the public contract.
+#
+# x86_64 builds inside the official Arch container — the supported distro.
+# aarch64 builds natively on GitHub's arm64 runner against Ubuntu 24.04's
+# GTK4/WebKitGTK 6.0 packages: Arch publishes no arm64 container image
+# (archlinux:base-devel is amd64-only), and the runtime contract is
+# soname-level — libgtk-4.so.1, libwebkitgtk-6.0.so, libsoup-3.0.so —
+# which install.sh verifies on the target machine before installing.
+# Ubuntu 24.04 ships GTK 4.14 and WebKitGTK 2.52, inside the range the
+# gtk4/webkit6 crates support, and its libraries are older than Arch's,
+# so binaries built here also run on newer Arch systems (glibc and
+# sonames are forward-compatible in that direction).
 on:
   push:
     tags: ['v*']
@@ -19,19 +30,9 @@ permissions:
   contents: write
 
 jobs:
-  package:
-    name: Package (${{ matrix.arch }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-latest
-          # GitHub's native arm64 runner; no qemu, so Rust compiles at full
-          # speed. The Arch container is multi-arch.
-          - arch: aarch64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+  package-x86_64:
+    name: Package (x86_64, Arch)
+    runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -54,8 +55,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: arch-${{ matrix.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: arch-${{ matrix.arch }}-cargo-
+          key: arch-x86_64-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: arch-x86_64-cargo-
 
       - name: Test
         run: cargo test --workspace
@@ -72,18 +73,72 @@ jobs:
       - name: Upload archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: llama-app-${{ matrix.arch }}
+          name: llama-app-x86_64
           path: |
-            target/package/llama-app-${{ matrix.arch }}.tar.gz
-            target/package/llama-app-${{ matrix.arch }}.tar.gz.sha256
+            target/package/llama-app-x86_64.tar.gz
+            target/package/llama-app-x86_64.tar.gz.sha256
+          if-no-files-found: error
+
+  package-aarch64:
+    name: Package (aarch64, native arm64)
+    # Native arm64 runner: no qemu, so Rust compiles at full speed. No
+    # container — see the header comment for why Ubuntu 24.04's packages
+    # are the build environment and still produce an Arch-compatible
+    # artifact.
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Install toolchain and GTK/WebKit headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config build-essential curl ca-certificates \
+            libgtk-4-dev libwebkitgtk-6.0-dev libsoup-3.0-dev
+          # The runner image's preinstalled Rust can lag; pin to current
+          # stable so the aarch64 artifact matches what x86_64 builds from
+          # Arch's rust package.
+          curl -sSf https://sh.rustup.rs |
+            sh -s -- -y --default-toolchain stable --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Cache cargo
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: arch-aarch64-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: arch-aarch64-cargo-
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Package
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          VERSION="${TAG#v}" scripts/package-linux.sh
+          ./target/package/llama-app/llama-app --version
+
+      - name: Upload archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: llama-app-aarch64
+          path: |
+            target/package/llama-app-aarch64.tar.gz
+            target/package/llama-app-aarch64.tar.gz.sha256
           if-no-files-found: error
 
   publish:
     name: Publish release assets
-    needs: package
+    needs: [package-x86_64, package-aarch64]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           path: dist
           merge-multiple: true
