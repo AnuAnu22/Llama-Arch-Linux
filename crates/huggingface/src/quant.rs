@@ -127,6 +127,30 @@ pub fn builds_for(repo_id: &str, files: &[RepoFile]) -> Vec<Repository> {
         .collect()
 }
 
+/// The file a quant's shard set ends with: the highest `-NNN-of-NNN` index,
+/// or the single file when the build isn't split. llama.cpp's splitter writes
+/// its trailing tensors — including Qwen4's engram table — into this file, so
+/// probing its header is enough to size the table.
+pub fn last_shard<'a>(files: &'a [RepoFile], quant: &str) -> Option<&'a RepoFile> {
+    files
+        .iter()
+        .filter(|file| {
+            let name = base_name(&file.path);
+            name.to_ascii_lowercase().ends_with(".gguf")
+                && !is_sidecar(name)
+                && extract_quant_label(name).as_deref() == Some(quant)
+        })
+        .max_by(|left, right| base_name(&left.path).cmp(base_name(&right.path)))
+}
+
+/// The bytes a build occupies in RAM/VRAM: its download size minus the
+/// engram/PLE table, which llama.cpp maps from disk instead of loading. An
+/// unprobed table (zero bytes) leaves the raw size — the conservative answer
+/// the fit badges make too, so selection and badges never disagree.
+fn resident_bytes(build: &Repository) -> u64 {
+    build.size_bytes.saturating_sub(build.engram_bytes)
+}
+
 /// Chooses the build to install from `builds`.
 ///
 /// - A non-empty `requested_quant` (from a specific GGUF file link) must match
@@ -134,6 +158,10 @@ pub fn builds_for(repo_id: &str, files: &[RepoFile]) -> Vec<Repository> {
 /// - An unknown budget (0 or `u64::MAX`) uses the conservative ladder.
 /// - A known budget prefers a fitting Q4_K_M/Q4_0, then the largest build
 ///   that is not a definite NoWay; `None` when nothing fits.
+///
+/// Fit comparisons use each build's [`resident_bytes`] — download size minus
+/// the engram table — so a Qwen4-class model whose table stays on disk is
+/// judged by what it actually loads, exactly like the flyout's fit badges.
 pub fn select_quant(
     builds: &[Repository],
     budget_bytes: u64,
@@ -151,7 +179,9 @@ pub fn select_quant(
 
     let acceptable: Vec<&Repository> = builds
         .iter()
-        .filter(|build| classify_fit(build.size_bytes, budget_bytes) != HardwareFitLevel::NoWay)
+        .filter(|build| {
+            classify_fit(resident_bytes(build), budget_bytes) != HardwareFitLevel::NoWay
+        })
         .collect();
     if acceptable.is_empty() {
         return None;
@@ -160,7 +190,7 @@ pub fn select_quant(
     let measurable: Vec<&Repository> = acceptable
         .iter()
         .copied()
-        .filter(|build| build.size_bytes > 0)
+        .filter(|build| resident_bytes(build) > 0)
         .collect();
     if !measurable.is_empty() {
         return preferred_pick(&measurable)
@@ -239,12 +269,14 @@ fn conservative_pick(pool: &[Repository]) -> Option<Repository> {
         .cloned()
 }
 
+/// Ranks builds by resident footprint (download size minus engram table), so
+/// "largest" means "most memory it will occupy", not "most bytes to download".
 fn by_size<'a>(pool: &[&'a Repository], largest: bool) -> Option<&'a Repository> {
     pool.iter().copied().min_by(|left, right| {
         let ordering = if largest {
-            right.size_bytes.cmp(&left.size_bytes)
+            resident_bytes(right).cmp(&resident_bytes(left))
         } else {
-            left.size_bytes.cmp(&right.size_bytes)
+            resident_bytes(left).cmp(&resident_bytes(right))
         };
         ordering
             .then_with(|| left.quant.cmp(&right.quant))
@@ -339,6 +371,103 @@ mod tests {
         assert_eq!(q4.size_bytes, 250);
         assert_eq!(q4.size, "250 B");
         assert_eq!(q4.server_model_id, "org/model-GGUF:Q4_K_M");
+    }
+
+    #[test]
+    fn last_shard_is_the_trailing_split_file() {
+        let files = vec![
+            file("UD-IQ4_XS/model-UD-IQ4_XS-00001-of-00002.gguf", 100),
+            file("UD-IQ4_XS/model-UD-IQ4_XS-00002-of-00002.gguf", 150),
+            file("UD-IQ4_XS/mmproj-F16.gguf", 50),
+            file("model-Q8_0.gguf", 400),
+        ];
+        let shard = last_shard(&files, "UD-IQ4_XS").expect("shard");
+        assert_eq!(shard.size_bytes, 150);
+        assert!(shard.path.ends_with("-00002-of-00002.gguf"));
+
+        let single = last_shard(&files, "Q8_0").expect("single file");
+        assert_eq!(single.path, "model-Q8_0.gguf");
+        assert_eq!(last_shard(&files, "Q2_K"), None);
+    }
+
+    #[test]
+    fn qwen4_split_builds_keep_their_ud_labels_and_trailing_shard() {
+        // The real unsloth/Qwen4-35B-A3B-GGUF layout: every quant is two
+        // shards, and the second is nothing but the engram table.
+        let files = vec![
+            file(
+                "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+                20_516_282_464,
+            ),
+            file(
+                "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf",
+                11_520_258_240,
+            ),
+            file(
+                "UD-IQ4_NL/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf",
+                21_581_766_752,
+            ),
+            file(
+                "UD-IQ4_NL/Qwen4-35B-A3B-UD-IQ4_NL-00002-of-00002.gguf",
+                11_520_258_240,
+            ),
+            file("MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf", 2_007_000_000),
+        ];
+        let builds = builds_for("unsloth/Qwen4-35B-A3B-GGUF", &files);
+        assert_eq!(builds.len(), 2);
+        let xs = builds
+            .iter()
+            .find(|build| build.quant == "UD-IQ4_XS")
+            .expect("UD-IQ4_XS");
+        assert_eq!(xs.size_bytes, 32_036_540_704);
+        assert_eq!(xs.server_model_id, "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS");
+        let shard = last_shard(&files, "UD-IQ4_XS").expect("shard");
+        assert!(shard.path.ends_with("-00002-of-00002.gguf"));
+        assert_eq!(shard.size_bytes, 11_520_258_240);
+    }
+
+    #[test]
+    fn select_quant_deducts_engram_tables_before_judging_fit() {
+        // The real unsloth/Qwen4-35B-A3B-GGUF shape: the second shard is the
+        // engram table, which llama.cpp maps from disk instead of loading.
+        let mut builds = builds_for(
+            "unsloth/Qwen4-35B-A3B-GGUF",
+            &[
+                file(
+                    "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+                    20_516_282_464,
+                ),
+                file(
+                    "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf",
+                    11_520_258_240,
+                ),
+            ],
+        );
+        builds[0].engram_bytes = 11_520_258_240;
+
+        // The raw 32.0 GB download is past a 24.0 GB budget's error bars, but
+        // the 20.5 GB resident footprint fits — the same math the badges use.
+        assert!(select_quant(&builds, 24_000_000_000, None).is_some());
+        // A budget below even the resident footprint is still a hard miss.
+        assert!(select_quant(&builds, 15_000_000_000, None).is_none());
+    }
+
+    #[test]
+    fn selection_ranks_by_resident_footprint_not_download_size() {
+        // Q8_0 downloads more bytes but loads less into RAM/VRAM once its
+        // table is deducted, so Q6_K is the "largest" fitting build.
+        let mut builds = builds_for(
+            "org/model-GGUF",
+            &[file("model-Q8_0.gguf", 95), file("model-Q6_K.gguf", 70)],
+        );
+        let q8 = builds
+            .iter_mut()
+            .find(|build| build.quant == "Q8_0")
+            .expect("Q8_0");
+        q8.engram_bytes = 60;
+
+        let pick = select_quant(&builds, 100, None).expect("pick");
+        assert_eq!(pick.quant, "Q6_K");
     }
 
     #[test]

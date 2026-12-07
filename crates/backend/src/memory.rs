@@ -38,6 +38,15 @@ pub struct MemoryEstimate {
     pub overhead_bytes: u64,
     /// The context size the KV cache estimate was computed for.
     pub context_size: i32,
+    /// True when the parameter label marks a mixture-of-experts model (the
+    /// `-a` suffix, e.g. `"35B-A3B"`). MoE models keep every expert in memory
+    /// but only run the active ones, so the fit rules differ from dense.
+    pub is_moe: bool,
+    /// Bytes of an engram / PLE (per-layer embedding) table that llama.cpp
+    /// keeps resident on SSD instead of loading into RAM or VRAM. Zero for
+    /// models without such a table. The fit decision deducts this from the
+    /// memory requirement and recommends downloading the model to an SSD.
+    pub ssd_table_bytes: u64,
 }
 
 impl MemoryEstimate {
@@ -46,6 +55,22 @@ impl MemoryEstimate {
         self.weight_bytes
             .saturating_add(self.kv_cache_bytes)
             .saturating_add(self.overhead_bytes)
+    }
+
+    /// Records how many of [`Self::weight_bytes`] are an engram/PLE table that
+    /// llama.cpp keeps on disk instead of in RAM or VRAM.
+    ///
+    /// Compute overhead tracks the bytes actually loaded, so it is recomputed
+    /// from the resident weights rather than the on-disk file size.
+    pub fn with_ssd_table_bytes(mut self, bytes: u64) -> Self {
+        self.ssd_table_bytes = bytes.min(self.weight_bytes);
+        let resident = self.weight_bytes.saturating_sub(self.ssd_table_bytes);
+        self.overhead_bytes = if resident == 0 {
+            0
+        } else {
+            (resident / 10).max(MIN_OVERHEAD_BYTES)
+        };
+        self
     }
 
     /// True when nothing could be estimated (no file size and no parseable
@@ -93,11 +118,17 @@ impl ModelMemoryEstimator {
             (weights / 10).max(MIN_OVERHEAD_BYTES)
         };
 
+        // The `-a` suffix marks mixture-of-experts: an active count lower than
+        // the total ("35B-A3B") means the model holds every expert in memory.
+        let is_moe = parameters > 0 && active_parameters > 0 && active_parameters < parameters;
+
         MemoryEstimate {
             weight_bytes: weights,
             kv_cache_bytes: kv,
             overhead_bytes: overhead,
             context_size,
+            is_moe,
+            ssd_table_bytes: 0,
         }
     }
 }
@@ -254,6 +285,15 @@ pub fn sum_free_vram(devices: &[LlamaDevice]) -> u64 {
     devices.iter().map(|device| device.free_bytes).sum()
 }
 
+/// Total physical memory across all accelerator devices.
+///
+/// The fit badges judge what the machine can hold, not what happens to be free
+/// while another app (or the app's own server) is holding memory — free VRAM
+/// swings by gigabytes and would flip every badge to "won't fit".
+pub fn sum_total_vram(devices: &[LlamaDevice]) -> u64 {
+    devices.iter().map(|device| device.total_bytes).sum()
+}
+
 /// Formats bytes as a human-readable decimal-unit size (1 GB = 1e9 B), the
 /// same convention as the catalog's size strings.
 pub fn format_bytes(bytes: u64) -> String {
@@ -291,6 +331,29 @@ pub fn system_memory() -> Option<(u64, u64)> {
         }
     }
     Some((total?, available?))
+}
+
+/// Whether this machine has at least one solid-state disk. Scans
+/// `/sys/block/*/queue/rotational` (`0` = SSD); loop, RAM, and zram devices
+/// don't count — a zram-backed "SSD" is still system memory.
+pub fn has_ssd() -> bool {
+    let Ok(entries) = std::fs::read_dir("/sys/block") else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with("loop")
+            || name.starts_with("ram")
+            || name.starts_with("zram")
+            || name.starts_with("dm-")
+        {
+            return false;
+        }
+        std::fs::read_to_string(entry.path().join("queue/rotational"))
+            .ok()
+            .and_then(|text| text.trim().parse::<u8>().ok())
+            .is_some_and(|rotational| rotational == 0)
+    })
 }
 
 /// The backend class a device belongs to, from its id prefix.
@@ -496,6 +559,27 @@ mod tests {
         assert!(estimate.kv_cache_bytes > 0);
         assert_eq!(estimate.overhead_bytes, 400_000_000);
         assert_eq!(estimate.context_size, 4096);
+        assert!(!estimate.is_moe);
+        assert_eq!(estimate.ssd_table_bytes, 0);
+    }
+
+    #[test]
+    fn moe_labels_are_detected_from_the_active_suffix() {
+        let moe = ModelMemoryEstimator::estimate(Some("35B-A3B"), Some("IQ4_XS"), 0, 4096);
+        assert!(moe.is_moe);
+
+        let dense = ModelMemoryEstimator::estimate(Some("20B"), Some("Q4_K_M"), 0, 4096);
+        assert!(!dense.is_moe);
+
+        // Equal counts ("4B-A4B") are not a mixture of experts.
+        let equal = ModelMemoryEstimator::estimate(Some("4B-A4B"), Some("Q4_K_M"), 0, 4096);
+        assert!(!equal.is_moe);
+    }
+
+    #[test]
+    fn ssd_probe_reports_this_machine_without_panicking() {
+        // Whether it's true here doesn't matter — the scan must not fail.
+        let _ = has_ssd();
     }
 
     #[test]
