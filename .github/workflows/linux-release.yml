@@ -151,7 +151,10 @@ jobs:
           set -eu
           ls -l dist
           if ! gh release view "$TAG" >/dev/null 2>&1; then
+            # --target resolves the tag to a commit via the API; this job has
+            # no checkout, so gh cannot infer the target from a local repo.
             gh release create "$TAG" \
+              --target "$TAG" \
               --title "Llama $TAG" \
               --notes "Llama for Linux $TAG — install with:
 
